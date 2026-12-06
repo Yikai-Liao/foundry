@@ -23,12 +23,12 @@ include = [
 bun_package_manager = true
 
 [code]
-core = ["src/benchkit/**/*.ts", "src/govkit/**/*.ts", "src/bootstrap/**/*.ts"]
+core = ["src/benchkit/**/*.ts", "src/govkit/**/*.ts", "src/bootstrap/scaffold.ts"]
 
 [code.subsystems]
 benchkit = ["src/benchkit/**/*.ts"]
 govkit = ["src/govkit/**/*.ts"]
-bootstrap = ["src/bootstrap/**/*.ts"]
+bootstrap = ["src/bootstrap/scaffold.ts"]
 
 [[boundaries]]
 name = "plot-isolation"

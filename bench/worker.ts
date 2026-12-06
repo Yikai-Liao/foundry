@@ -9,7 +9,7 @@ function buildCorpus(seed: number): string {
   return Array.from(
     { length: 80 },
     (_, i) =>
-      `// Line comment ${i}\n/* block ${i} */ namespace ns${i} { constexpr const char* tag_${i} = "// keep-${i}"; inline int compute_${i}(int x) noexcept { return (x ^ ${i + (seed % 997)}) * 3; } }`,
+      `// Line comment ${i}\n/* block ${i} */\nnamespace ns${i} {\nconstexpr const char* tag_${i} = "// keep-${i}";\ninline int compute_${i}(int x) noexcept { return (x ^ ${i + (seed % 997)}) * 3; }\n}`,
   ).join("\n");
 }
 
@@ -38,7 +38,7 @@ function referenceLeafWalkLines(src: string): string[] {
 }
 
 function digestLines(lines: readonly string[]): string {
-  const canonical = lines.map((l) => l.replace(/\s+/g, "")).join("\n");
+  const canonical = lines.map((l) => l.replace(/\s+/g, "")).join("");
   return createHash("sha256").update(canonical).digest("hex").slice(0, 16);
 }
 

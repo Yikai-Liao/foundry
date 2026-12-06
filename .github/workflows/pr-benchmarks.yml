@@ -7,6 +7,9 @@ on:
       runner:
         type: string
         default: "ubuntu-24.04-arm"
+      language:
+        type: string
+        default: ""
       apt-packages:
         type: string
         default: ""
@@ -62,12 +65,15 @@ jobs:
         id: prep
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BENCH_LANG: ${{ inputs.language }}
           CC: clang
           CXX: clang++
         run: |
           set -euo pipefail
           baseline=$(git merge-base "$BASE_SHA" HEAD)
-          out=$(foundry continuous prepare "$baseline" --out bench/results/prepared)
+          lang_arg=()
+          if [ -n "$BENCH_LANG" ]; then lang_arg=(--lang "$BENCH_LANG"); fi
+          out=$(foundry continuous prepare "$baseline" "${lang_arg[@]}" --out bench/results/prepared)
           kind=$(node -e 'console.log(JSON.parse(process.argv[1]).result.kind)' "$out")
           project=$(node -e 'console.log(JSON.parse(process.argv[1]).result.project)' "$out")
           echo "kind=$kind" >> "$GITHUB_OUTPUT"
@@ -84,7 +90,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: prepared-revisions-${{ github.run_attempt }}
+          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}prepared-revisions-${{ github.run_attempt }}
           path: bench/results/prepared/
           retention-days: 7
 
@@ -125,7 +131,7 @@ jobs:
           with-bun: "false"
       - uses: actions/download-artifact@v4
         with:
-          name: prepared-revisions-${{ github.run_attempt }}
+          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}prepared-revisions-${{ github.run_attempt }}
           path: bench/results/prepared
       - name: Run lockstep paired shard
         env:
@@ -141,7 +147,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.artifact }}-${{ github.run_attempt }}
+          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}${{ matrix.artifact }}-${{ github.run_attempt }}
           path: |
             bench/results/${{ matrix.artifact }}/
             !bench/results/${{ matrix.artifact }}/bin/**
@@ -164,12 +170,12 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.prepare.outputs.kind == 'ready'
         with:
-          name: prepared-revisions-${{ github.run_attempt }}
+          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}prepared-revisions-${{ github.run_attempt }}
           path: ${{ runner.temp }}/prepared
       - uses: actions/download-artifact@v4
         if: needs.prepare.outputs.kind == 'ready' && needs.measure.result == 'success'
         with:
-          pattern: paired-shard-*-${{ github.run_attempt }}
+          pattern: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}paired-shard-*-${{ github.run_attempt }}
           path: ${{ runner.temp }}/shards
       - name: Publish Check Run, SVGs & PR report
         env:
@@ -204,7 +210,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pr-benchmark-report-${{ github.run_attempt }}
+          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}pr-benchmark-report-${{ github.run_attempt }}
           path: ${{ runner.temp }}/merged-report/
           retention-days: 14
           if-no-files-found: ignore

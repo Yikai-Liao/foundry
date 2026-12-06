@@ -35,6 +35,7 @@ import {
   checkRepositoryGovernance,
   computeCoreCodeDelta,
   detectTrustedFileChanges,
+  formatCodeDeltaTable,
 } from "./govkit/index.ts";
 
 function parsePositiveInt(raw: string, label: string): number {
@@ -43,6 +44,20 @@ function parsePositiveInt(raw: string, label: string): number {
     throw new InvalidArgumentError(`${label} must be a positive integer`);
   }
   return n;
+}
+
+function resolveCatalogPath(repoRoot: string, lang?: string): string {
+  if (lang) {
+    const langSpecific = join(repoRoot, "bench", lang, "catalog.toml");
+    if (existsSync(langSpecific)) return langSpecific;
+  }
+  const shared = join(repoRoot, "bench/catalog.toml");
+  if (existsSync(shared)) return shared;
+  throw new Error(
+    lang
+      ? `Cannot locate benchmark catalog for language "${lang}" (tried bench/${lang}/catalog.toml and bench/catalog.toml)`
+      : "Cannot locate bench/catalog.toml",
+  );
 }
 
 function resolvePlanPath(repoRoot: string, nameOrFile: string): string {
@@ -78,14 +93,37 @@ export function createProgram(): Command {
 
   program
     .command("code [baseline]")
-    .description("Compute AST comment/test-stripped core production LOC delta")
+    .description("Compute statement-normalized AST core production SLOC delta")
     .option("--current <ref>", "compare against a git commit instead of working tree")
+    .option("--lang <lang>", "scope Core SLOC to one language implementation in policy.toml")
+    .option("--text", "print Markdown table instead of JSON")
     .option("--cwd <dir>", "repository root directory")
-    .action(async (baseline: string | undefined, opts: { current?: string; cwd?: string }) => {
-      const root = opts.cwd ? resolve(opts.cwd) : await repositoryRoot();
-      const delta = await computeCoreCodeDelta(root, baseline ?? "HEAD", opts.current, !baseline);
-      console.log(JSON.stringify(delta));
-    });
+    .action(
+      async (
+        baseline: string | undefined,
+        opts: { current?: string; lang?: string; text?: boolean; cwd?: string },
+      ) => {
+        const root = opts.cwd ? resolve(opts.cwd) : await repositoryRoot();
+        const baseLabel = baseline ?? "HEAD";
+        const delta = await computeCoreCodeDelta(
+          root,
+          baseLabel,
+          opts.current,
+          !baseline,
+          opts.lang,
+        );
+        if (opts.text) {
+          console.log(
+            formatCodeDeltaTable(delta, {
+              baseline: baseLabel,
+              current: opts.current ?? "Working tree",
+            }),
+          );
+        } else {
+          console.log(JSON.stringify(delta));
+        }
+      },
+    );
 
   program
     .command("title <prTitle>")
@@ -113,10 +151,11 @@ export function createProgram(): Command {
   program
     .command("plan [preset]")
     .description("Resolve and preview benchmark catalog + plan selection")
+    .option("--lang <lang>", "language catalog under bench/<lang>/catalog.toml")
     .option("--filter <regex>", "filter case IDs by regular expression")
-    .action(async (preset: string | undefined, opts: { filter?: string }) => {
+    .action(async (preset: string | undefined, opts: { lang?: string; filter?: string }) => {
       const root = await repositoryRoot();
-      const catalog = loadConfigFile(join(root, "bench/catalog.toml"), catalogSchema);
+      const catalog = loadConfigFile(resolveCatalogPath(root, opts.lang), catalogSchema);
       const plan = loadConfigFile(resolvePlanPath(root, preset ?? "local"), planSchema);
       const workerBin = join(root, "target/foundry-build/bin/current/worker");
       await buildWorkerExecutable(
@@ -146,6 +185,7 @@ export function createProgram(): Command {
   compare
     .command("commit [revision]")
     .description("Compare working tree against a git revision using lockstep AB/BA pairs")
+    .option("--lang <lang>", "language implementation under bench/<lang>/catalog.toml")
     .option("--plan <name>", "plan preset or path", "local")
     .option("--pairs <n>", "override paired sample count")
     .option("--filter <regex>", "filter case IDs by regex")
@@ -154,14 +194,21 @@ export function createProgram(): Command {
     .action(
       async (
         revision: string | undefined,
-        opts: { plan: string; pairs?: string; filter?: string; cpu?: string; out?: string },
+        opts: {
+          lang?: string;
+          plan: string;
+          pairs?: string;
+          filter?: string;
+          cpu?: string;
+          out?: string;
+        },
       ) => {
         const verbose = Boolean(program.opts().verbose);
         const root = await repositoryRoot();
         const outDir = resultDirectory(root, opts.out);
         await runTask(outDir, verbose, async () => {
           const baselineRef = revision ?? "HEAD";
-          const catalog = loadConfigFile(join(root, "bench/catalog.toml"), catalogSchema);
+          const catalog = loadConfigFile(resolveCatalogPath(root, opts.lang), catalogSchema);
           const plan = loadConfigFile(resolvePlanPath(root, opts.plan), planSchema);
           if (opts.pairs) plan.pairs = parsePositiveInt(opts.pairs, "--pairs");
 
@@ -177,7 +224,13 @@ export function createProgram(): Command {
           if (prep.kind === "no-baseline") {
             throw new Error(`No comparable baseline cases at "${baselineRef}"`);
           }
-          const codeDelta = await computeCoreCodeDelta(root, baselineRef);
+          const codeDelta = await computeCoreCodeDelta(
+            root,
+            baselineRef,
+            undefined,
+            false,
+            opts.lang,
+          );
           const trustedChanges = detectTrustedFileChanges(root, baselineRef);
 
           await runPairedRevisions({
@@ -199,7 +252,8 @@ export function createProgram(): Command {
             faster: summary.faster,
             slower: summary.slower,
             withinNoise: summary.withinNoise,
-            geomeanRatio: Number(summary.geomeanRatio.toFixed(4)),
+            geomeanTimeRatio: summary.geomeanTimeRatio,
+            geomeanSpeedup: summary.geomeanSpeedup,
             coreLoc: codeDelta.current_loc,
             codeNetLoc: codeDelta.net,
             coreSubsystems: codeDelta.subsystems,
@@ -214,6 +268,7 @@ export function createProgram(): Command {
     .description(
       "Run shuffled A/A-controlled benchmark blocks against 3rd-party reference baselines",
     )
+    .option("--lang <lang>", "language implementation under bench/<lang>/catalog.toml")
     .option("--plan <name>", "plan preset or path", "local")
     .option("--blocks <n>", "override block count (3 or 9)")
     .option("--filter <regex>", "filter case IDs by regex")
@@ -221,6 +276,7 @@ export function createProgram(): Command {
     .option("--out <dir>", "output RunBundle v1 directory")
     .action(
       async (opts: {
+        lang?: string;
         plan: string;
         blocks?: string;
         filter?: string;
@@ -231,7 +287,7 @@ export function createProgram(): Command {
         const root = await repositoryRoot();
         const outDir = resultDirectory(root, opts.out);
         await runTask(outDir, verbose, async () => {
-          const catalog = loadConfigFile(join(root, "bench/catalog.toml"), catalogSchema);
+          const catalog = loadConfigFile(resolveCatalogPath(root, opts.lang), catalogSchema);
           const plan = loadConfigFile(resolvePlanPath(root, opts.plan), planSchema);
           const blocksCount = opts.blocks ? parsePositiveInt(opts.blocks, "--blocks") : undefined;
           const workerBin = join(outDir, "bin/current/worker");
@@ -247,7 +303,7 @@ export function createProgram(): Command {
 
           const headMeta = await resolveCommitMeta(root, "HEAD", true);
           const dirty = await isGitDirty(root);
-          const codeDelta = await computeCoreCodeDelta(root, "HEAD", undefined, true);
+          const codeDelta = await computeCoreCodeDelta(root, "HEAD", undefined, true, opts.lang);
 
           await runPeerBlocks({
             outDir,
@@ -273,7 +329,12 @@ export function createProgram(): Command {
           return {
             uarch: summary.uarch,
             measured: summary.measured,
-            geomeanSpeedupVsRef: Number((1 / summary.geomeanRatio).toFixed(3)),
+            faster: summary.faster,
+            slower: summary.slower,
+            withinNoise: summary.withinNoise,
+            inconclusive: summary.inconclusive,
+            geomeanTimeRatio: summary.geomeanTimeRatio,
+            geomeanSpeedup: summary.geomeanSpeedup,
             coreLoc: codeDelta.current_loc,
             coreSubsystems: codeDelta.subsystems,
             focus: summary.focus,
@@ -306,14 +367,15 @@ export function createProgram(): Command {
 
   continuous
     .command("prepare <baseline>")
+    .option("--lang <lang>", "language implementation under bench/<lang>/catalog.toml")
     .option("--plan <name>", "plan preset", "continuous")
     .option("--out <dir>", "prepared output directory", "bench/results/prepared")
-    .action(async (baseline: string, opts: { plan: string; out: string }) => {
+    .action(async (baseline: string, opts: { lang?: string; plan: string; out: string }) => {
       const verbose = Boolean(program.opts().verbose);
       const root = await repositoryRoot();
       const outDir = resolve(root, opts.out);
       await runTask(outDir, verbose, async () => {
-        const catalog = loadConfigFile(join(root, "bench/catalog.toml"), catalogSchema);
+        const catalog = loadConfigFile(resolveCatalogPath(root, opts.lang), catalogSchema);
         const plan = loadConfigFile(resolvePlanPath(root, opts.plan), planSchema);
         const prep = await buildRevisionPair({
           repoRoot: root,
@@ -332,7 +394,7 @@ export function createProgram(): Command {
             matrix: { include: [] },
           };
         }
-        const codeDelta = await computeCoreCodeDelta(root, baseline, "HEAD");
+        const codeDelta = await computeCoreCodeDelta(root, baseline, "HEAD", false, opts.lang);
         const trustedChanges = detectTrustedFileChanges(root, baseline, "HEAD");
         const shardCount = Math.min(prep.cases.length, plan.shards ?? 2);
         await writeFile(

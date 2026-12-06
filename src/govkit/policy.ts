@@ -33,6 +33,12 @@ export const maxLocRuleSchema = z.strictObject({
   reason: nonempty,
 });
 
+export const languageCodeScopeSchema = z.strictObject({
+  core: z.array(nonempty).min(1),
+  exclude: z.array(nonempty).default([]),
+  subsystems: z.record(z.string(), z.array(nonempty)).default({}),
+});
+
 export const policySchema = z.strictObject({
   schema: z.literal(1),
   license: z
@@ -54,8 +60,9 @@ export const policySchema = z.strictObject({
       core: z.array(nonempty).default([]),
       exclude: z.array(nonempty).default([]),
       subsystems: z.record(z.string(), z.array(nonempty)).default({}),
+      languages: z.record(z.string(), languageCodeScopeSchema).default({}),
     })
-    .default({ core: [], exclude: [], subsystems: {} }),
+    .default({ core: [], exclude: [], subsystems: {}, languages: {} }),
   trusted_files: z
     .array(nonempty)
     .default([

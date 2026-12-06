@@ -7,6 +7,9 @@ on:
       runner:
         type: string
         default: "ubuntu-24.04-arm"
+      language:
+        type: string
+        default: ""
       apt-packages:
         type: string
         default: ""
@@ -51,10 +54,13 @@ jobs:
           with-bun: "false"
       - name: Measure shuffled A/A-controlled blocks against 3rd-party anchors
         env:
+          BENCH_LANG: ${{ inputs.language }}
           CC: clang
           CXX: clang++
         run: |
-          foundry compare peers --plan continuous --blocks "${{ inputs.blocks }}" --out bench/results/main-peers
+          lang_arg=()
+          if [ -n "$BENCH_LANG" ]; then lang_arg=(--lang "$BENCH_LANG"); fi
+          foundry compare peers "${lang_arg[@]}" --plan continuous --blocks "${{ inputs.blocks }}" --out bench/results/main-peers
       - name: Publish anchor-normalized history & preview SVG to benchmark-data
         uses: Yikai-Liao/foundry/.github/actions/push-benchmark-data@main
         with:
@@ -63,7 +69,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: main-benchmark-bundle
+          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}main-benchmark-bundle
           path: |
             bench/results/main-peers/
             !bench/results/main-peers/bin/**

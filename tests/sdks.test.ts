@@ -50,7 +50,7 @@ describe("Multi-language Day-0 scaffolds & adversarial IPC hardening (C++, Rust,
         if (lang === "rust") {
           execFileSync("cargo", ["test", "--quiet"], { cwd: repoDir });
         } else if (lang === "go") {
-          execFileSync("go", ["test", "./..."], { cwd: repoDir });
+          execFileSync("go", ["test", "./go/..."], { cwd: repoDir });
         } else if (lang === "py-cpp") {
           execFileSync("uv", ["run", "python", "-m", "unittest", "discover", "-s", "tests"], {
             cwd: repoDir,

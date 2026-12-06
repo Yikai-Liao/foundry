@@ -2,7 +2,7 @@
 
 import { posix } from "node:path";
 import type { SgNode } from "@ast-grep/napi";
-import { detectAstLang, isCommentKind, parseSourceAst } from "./ast.ts";
+import { detectAstLang, extractProductionLines, isCommentKind, parseSourceAst } from "./ast.ts";
 import { matchesAnyGlob, type Policy } from "./policy.ts";
 
 export function syntaxNoComments(node: SgNode): string {
@@ -194,13 +194,15 @@ export function checkBoundariesForFile(path: string, source: string, policy: Pol
     }
   }
 
-  for (const locRule of policy.max_loc) {
-    if (!matchesAnyGlob(path, locRule.files)) continue;
-    const lineCount = source.split("\n").length;
-    if (lineCount > locRule.max_lines) {
-      diagnostics.push(
-        `${path}:1:1 [${locRule.name}] File has ${lineCount} lines, exceeding max ${locRule.max_lines} (${locRule.reason})`,
-      );
+  if (policy.max_loc.some((r) => matchesAnyGlob(path, r.files))) {
+    const prodLoc = extractProductionLines(path, source).length;
+    for (const locRule of policy.max_loc) {
+      if (!matchesAnyGlob(path, locRule.files)) continue;
+      if (prodLoc > locRule.max_lines) {
+        diagnostics.push(
+          `${path}:1:1 [${locRule.name}] File has ${prodLoc} production SLOC, exceeding max ${locRule.max_lines} (${locRule.reason})`,
+        );
+      }
     }
   }
   return diagnostics;

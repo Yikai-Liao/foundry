@@ -149,9 +149,24 @@ function countNewlines(source: string, start: number, end: number): number {
   return n;
 }
 
+const STATEMENT_CONTAINERS = new Set([
+  "translation_unit",
+  "preproc_ifdef",
+  "preproc_if",
+  "declaration_list",
+  "field_declaration_list",
+  "compound_statement",
+  "statement_block",
+  "program",
+  "source_file",
+  "block",
+  "module",
+]);
+
 /**
  * Extract normalized production source lines with comments, blank lines, and Rust test items/modules
- * stripped via native Tree-sitter span queries. Also returns external Rust `#[cfg(test)] mod name;` names.
+ * stripped via native Tree-sitter span queries, and multi-statement packed lines split at AST sibling
+ * statement boundaries so horizontal line-packing yields zero LOC reduction.
  */
 export function extractProductionSource(
   path: string,
@@ -203,7 +218,49 @@ export function extractProductionSource(
     }
   }
 
-  let erased = source;
+  // Split horizontally packed sibling statements inside statement/declaration containers.
+  const splitOffsets = new Set<number>();
+  const collectSplits = (node: SgNode) => {
+    const kind = String(node.kind());
+    if (STATEMENT_CONTAINERS.has(kind)) {
+      let prevNamed: SgNode | null = null;
+      for (const child of node.namedChildren()) {
+        const ck = String(child.kind());
+        if (isCommentKind(ck) || ck === "attribute_item") continue;
+        if (prevNamed && prevNamed.range().end.line === child.range().start.line) {
+          splitOffsets.add(child.range().start.index);
+        }
+        prevNamed = child;
+      }
+    }
+    for (const child of node.namedChildren()) collectSplits(child);
+  };
+  collectSplits(root);
+
+  let working = source;
+  if (splitOffsets.size > 0) {
+    const sortedSplits = [...splitOffsets].sort((a, b) => a - b);
+    // Shift erase spans alongside inserted newlines, or apply splits while slicing below.
+    const chars: string[] = [];
+    let prev = 0;
+    const shiftedSpans: Array<[number, number]> = spans.map(([s, e]) => [s, e]);
+    let shift = 0;
+    for (const off of sortedSplits) {
+      if (spans.some(([s, e]) => off >= s && off <= e)) continue;
+      chars.push(source.slice(prev, off), "\n");
+      prev = off;
+      for (const sp of shiftedSpans) {
+        if (sp[0] >= off + shift) sp[0] += 1;
+        if (sp[1] >= off + shift) sp[1] += 1;
+      }
+      shift += 1;
+    }
+    chars.push(source.slice(prev));
+    working = chars.join("");
+    spans.splice(0, spans.length, ...shiftedSpans);
+  }
+
+  let erased = working;
   if (spans.length > 0) {
     spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const parts: string[] = [];
@@ -213,19 +270,19 @@ export function extractProductionSource(
       const [s, e] = spans[i]!;
       if (s <= curE) curE = Math.max(curE, e);
       else {
-        if (curS > cursor) parts.push(source.slice(cursor, curS));
-        const nl = countNewlines(source, curS, curE);
+        if (curS > cursor) parts.push(working.slice(cursor, curS));
+        const nl = countNewlines(working, curS, curE);
         parts.push(nl > 0 ? "\n".repeat(nl) : " ");
         cursor = curE;
         curS = s;
         curE = e;
       }
     }
-    if (curS > cursor) parts.push(source.slice(cursor, curS));
-    const nl = countNewlines(source, curS, curE);
+    if (curS > cursor) parts.push(working.slice(cursor, curS));
+    const nl = countNewlines(working, curS, curE);
     parts.push(nl > 0 ? "\n".repeat(nl) : " ");
     cursor = curE;
-    if (cursor < source.length) parts.push(source.slice(cursor));
+    if (cursor < working.length) parts.push(working.slice(cursor));
     erased = parts.join("");
   }
 

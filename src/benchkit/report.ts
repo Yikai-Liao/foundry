@@ -55,6 +55,15 @@ export interface ColumnBlockSummary {
   peak_extra_bytes?: number;
 }
 
+export interface FocusEntry {
+  id: string;
+  timeRatio: number;
+  speedup: number;
+  timeRatioRange: [number, number];
+  verdict: PairedVerdict;
+  metric: string;
+}
+
 export interface BundleSummary {
   schema: "benchkit.summary.v1";
   mode: RunManifest["mode"];
@@ -66,15 +75,10 @@ export interface BundleSummary {
   slower: number;
   withinNoise: number;
   inconclusive: number;
-  geomeanRatio: number;
+  geomeanTimeRatio: number;
+  geomeanSpeedup: number;
   warnings: string[];
-  focus: {
-    id: string;
-    ratio: number;
-    range: [number, number];
-    verdict: PairedVerdict;
-    rate: string;
-  }[];
+  focus: FocusEntry[];
   omittedChanges: number;
   codeDelta?: RunManifest["code_delta"];
   trustedChanges: string[];
@@ -156,7 +160,7 @@ export async function generateBundleReport(
       ? `\n\nSubsystems: ${subEntries.map(([k, v]) => `\`${k}\`: **${v}**`).join(" · ")}`
       : "";
     mdSections.push(
-      `### Core Engine Production LOC${subNote}`,
+      `### Core Engine Production SLOC${subNote}`,
       markdownTable(
         ["Scope", "Baseline", "Current", "+Added", "-Removed", "Net"],
         [
@@ -254,14 +258,16 @@ export async function generateBundleReport(
       slower: slower.length,
       withinNoise: within.length,
       inconclusive: 0,
-      geomeanRatio: gmRatio,
+      geomeanTimeRatio: Number(gmRatio.toFixed(4)),
+      geomeanSpeedup: Number((1 / gmRatio).toFixed(4)),
       warnings,
       focus: orderedChanges.slice(0, 5).map((c) => ({
         id: c.id,
-        ratio: Number(c.ratio.toFixed(4)),
-        range: [Number(c.low.toFixed(4)), Number(c.high.toFixed(4))],
+        timeRatio: Number(c.ratio.toFixed(4)),
+        speedup: Number((1 / c.ratio).toFixed(4)),
+        timeRatioRange: [Number(c.low.toFixed(4)), Number(c.high.toFixed(4))],
         verdict: c.verdict,
-        rate: c.current_rate,
+        metric: c.current_rate,
       })),
       omittedChanges: Math.max(0, orderedChanges.length - 5),
       ...(manifest.code_delta ? { codeDelta: manifest.code_delta } : {}),
@@ -430,7 +436,31 @@ export async function generateBundleReport(
 
     const primaryRows = peerColumns.filter((r) => r.implementation === manifest.project.primary);
     const gmSpeedup = geomean(primaryRows.map((r) => r.speedup_vs_ref));
-    const peerOnly = peerColumns.filter((r) => r.implementation !== manifest.project.primary);
+    const gmTimeRatio = 1 / gmSpeedup;
+    const caseVerdicts = manifest.cases.map((c) => {
+      const { execution } = splitCaseId(c.id);
+      const op = opMap.get(c.operation)!;
+      const refImplId =
+        execution === "serial" ? op.reference : (op.parallel_reference ?? op.reference);
+      const refRow = peerColumns.find((r) => r.case_id === c.id && r.implementation === refImplId);
+      const primaryRow = primaryRows.find((r) => r.case_id === c.id)!;
+      // refRow.verdict_vs_primary describes reference relative to primary:
+      // if reference is "slower", primary is "faster" than reference.
+      const verdict: PairedVerdict =
+        refRow?.verdict_vs_primary === "slower"
+          ? "faster"
+          : refRow?.verdict_vs_primary === "faster"
+            ? "slower"
+            : (refRow?.verdict_vs_primary ?? "within noise");
+      return { primaryRow, verdict };
+    });
+    const orderedPrimary = [...caseVerdicts].sort(
+      (a, b) =>
+        Number(b.verdict === "slower") - Number(a.verdict === "slower") ||
+        Math.abs(Math.log(b.primaryRow.speedup_vs_ref)) -
+          Math.abs(Math.log(a.primaryRow.speedup_vs_ref)) ||
+        a.primaryRow.case_id.localeCompare(b.primaryRow.case_id),
+    );
     const refLabels = [
       ...new Set(manifest.operations.map((o) => implMap.get(o.reference)?.label ?? o.reference)),
     ].join(" / ");
@@ -441,22 +471,26 @@ export async function generateBundleReport(
       project: manifest.project,
       uarch: manifest.host.uarch,
       verdict: "pass",
-      measured: primaryRows.length,
-      faster: peerOnly.filter((r) => r.verdict_vs_primary === "slower").length,
-      slower: peerOnly.filter((r) => r.verdict_vs_primary === "faster").length,
-      withinNoise: peerOnly.filter((r) => r.verdict_vs_primary === "within noise").length,
-      inconclusive: peerOnly.filter((r) => r.verdict_vs_primary === "inconclusive").length,
-      geomeanRatio: Number((1 / gmSpeedup).toFixed(4)),
+      measured: caseVerdicts.length,
+      faster: caseVerdicts.filter((x) => x.verdict === "faster").length,
+      slower: caseVerdicts.filter((x) => x.verdict === "slower").length,
+      withinNoise: caseVerdicts.filter((x) => x.verdict === "within noise").length,
+      inconclusive: caseVerdicts.filter((x) => x.verdict === "inconclusive").length,
+      geomeanTimeRatio: Number(gmTimeRatio.toFixed(4)),
+      geomeanSpeedup: Number(gmSpeedup.toFixed(4)),
       warnings,
-      focus: primaryRows.slice(0, 5).map((r) => ({
+      focus: orderedPrimary.slice(0, 5).map(({ primaryRow: r, verdict }) => ({
         id: r.case_id,
-        ratio: Number(r.speedup_vs_ref.toFixed(4)),
-        range: [Number(r.speedup_low.toFixed(4)), Number(r.speedup_high.toFixed(4))],
-        verdict:
-          r.speedup_vs_ref > 1.02 ? "faster" : r.speedup_vs_ref < 0.98 ? "slower" : "within noise",
-        rate: r.rate,
+        timeRatio: Number((1 / r.speedup_vs_ref).toFixed(4)),
+        speedup: Number(r.speedup_vs_ref.toFixed(4)),
+        timeRatioRange: [
+          Number((1 / r.speedup_high).toFixed(4)),
+          Number((1 / r.speedup_low).toFixed(4)),
+        ],
+        verdict,
+        metric: r.rate,
       })),
-      omittedChanges: Math.max(0, primaryRows.length - 5),
+      omittedChanges: Math.max(0, orderedPrimary.length - 5),
       ...(manifest.code_delta ? { codeDelta: manifest.code_delta } : {}),
       trustedChanges: manifest.trusted_changes,
       peerColumns,
@@ -505,19 +539,20 @@ export async function generateBundleReport(
     mdSections.push(
       "### Peer Anchor Comparison",
       markdownTable(
-        ["Case", "Implementation", "Rate", "Speedup vs Reference", "Auxiliary Metrics"],
+        ["Case", "Implementation", "Metric", "Time Ratio vs Ref", "Speedup vs Ref", "Aux Metrics"],
         peerColumns.map((r) => [
           `\`${r.case_id}\``,
           r.implementation === manifest.project.primary
             ? `**${implMap.get(r.implementation)?.label ?? r.implementation}**`
             : (implMap.get(r.implementation)?.label ?? r.implementation),
           r.rate,
+          `${(1 / r.speedup_vs_ref).toFixed(3)}×`,
           `${r.speedup_vs_ref.toFixed(2)}× [${r.speedup_low.toFixed(2)}×, ${r.speedup_high.toFixed(2)}×]`,
           Object.entries(r.aux)
             .map(([k, v]) => `${k}: ${Number(v.toFixed(2))}`)
             .join(", ") || "—",
         ]),
-        [2, 3],
+        [2, 3, 4],
       ),
     );
   }

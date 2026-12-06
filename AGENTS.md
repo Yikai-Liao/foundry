@@ -1,33 +1,33 @@
 # Working on Foundry
 
-Foundry is the ecosystem control plane, shared benchmark engine (`benchkit`), AI-native mechanical governance suite (`govkit`), reusable CI library, and Day-0 project scaffolder for Yikai Liao's high-performance systems repositories (`tessera-order`, `flexser`, `dct8`, `unipar`, `v16`, `symusic`, `pyvec`, and future Go/Rust/C++ libraries). Prefer fewer concepts, states, and independently maintained rules over bespoke per-repo tooling. Code and documentation are in English.
+Build a small, deterministic verification, benchmarking, and governance engine shared across C++20, Rust, Go, and Python + C++ systems repositories. Prefer explicit schemas, pure data transformations, and single-owner rules over extra layers. Code and documentation are in English.
 
 ## Start with the task
 
 | Task | Read |
 |---|---|
-| `benchkit` schema, IPC protocol, statistics, or figures | [`ARCHITECTURE.md`](ARCHITECTURE.md#benchkit-contract), `src/benchkit/schema.ts`, `src/benchkit/statistics.ts` |
-| Language worker SDKs (`C++20`, `Rust`, `Go`, `Python`) | [`ARCHITECTURE.md`](ARCHITECTURE.md#language-worker-sdks), `sdk/` |
-| `govkit` AST boundaries, lint-suppression rules, or LOC accounting | [`ARCHITECTURE.md`](ARCHITECTURE.md#govkit-contract), `src/govkit/` |
-| Day-0 new library scaffolding | [`ARCHITECTURE.md`](ARCHITECTURE.md#day-0-bootstrap-protocol), `src/bootstrap/scaffold.ts` |
-| Reusable GitHub Actions workflows or AOT binaries | `.github/workflows/`, `.github/actions/` |
+| IPC protocol, statistical verdicts, or SLOC semantics | [Shared semantics](conformance/semantics.md), [engine reference](docs/design/engine.md) |
+| `benchkit` runner, workspace snapshots, or SVG charts | [Engine reference](docs/design/engine.md), [benchmarking](docs/development/benchmarking.md) |
+| `govkit` AST rules, boundaries, or `[code.languages]` | [`policy.toml`](policy.toml), [`src/govkit/`](src/govkit/) |
+| Day-0 repository scaffolding or SDKs | [`src/bootstrap/`](src/bootstrap/), [`sdk/`](sdk/), [`skills/scaffold-infra-repo/SKILL.md`](skills/scaffold-infra-repo/SKILL.md) |
+| Commit, PR, or roadmap | [`CONTRIBUTING.md`](CONTRIBUTING.md), [`ROADMAP.md`](ROADMAP.md), [ownership table](docs/README.md#who-owns-what) |
 
-## Core design discipline
+## Development loop
 
-- **Single authority across the ecosystem.** Every schema (`benchkit.manifest.v1`, `samples.jsonl`, `summary.json`, `benchmark-data`), statistical test (exact binomial ≥99% median CI with ±5% deadzone; A/A block envelope), figure template, and AST governance rule has one owner in Foundry. Consumer repositories hold only declarative `bench/catalog.toml`, `bench/plans/*.toml`, `policy.toml`, and thin domain workers.
-- **Zero unverified timing.** Every `pair` or `block` observation must carry `verified: true` and a non-empty 64-bit output `digest` computed outside the timed region. Parsers reject unverified or mismatched digests fail-closed.
-- **Plot isolation.** `src/benchkit/plot/` remains pure data-in, deterministic SVG-out with zero filesystem, network, or Node subprocess imports so identical templates serve CLI offline reports and browser dashboards.
-- **Compact agent-first CLI.** Subprocess logs stream to `<out>.log`; stdout prints one compact JSON summary line unless `--verbose` is requested.
+Run from the repository root with Bun 1.4.5:
 
-## Commands
+- Lint and self-governance gate: `bun run lint`
+- Typecheck: `bun run typecheck`
+- Unit and multi-language SDK e2e suite: `bun test`
+- Core Engine Production SLOC delta: `bun src/cli.ts code HEAD --text`
+- Self-benchmark screen: `bun src/cli.ts compare peers --blocks 3`
+- Build standalone AOT binary: `bun run aot:build`
 
-```sh
-bun install --frozen-lockfile
-bun run format
-bun run lint
-bun run typecheck
-bun test
-bun run aot:build
-```
+Keep raw benchmark outputs outside Git (`bench/results/` and `target/` are ignored).
 
-Use Conventional Commits (`feat(benchkit): ...`, `fix(govkit): ...`), sign off with `git commit -s`, and ensure every new TypeScript, C++, Rust, Go, Python, or shell file starts with `SPDX-License-Identifier: BSD-2-Clause`.
+## Design boundaries
+
+- **`govkit` independence**: `src/govkit/` never imports from `src/benchkit/` or `src/bootstrap/`.
+- **Pure SVG plotting**: `src/benchkit/plot/` accepts typed data structures and returns deterministic SVG strings with zero filesystem, child-process, or network access.
+- **Portable toolchains**: Python + C++ builds execute exclusively through `uv` (`pyproject.toml` + `uv.lock`) + `scikit-build-core` + `nanobind`; never hardcode host paths (`/opt/homebrew`, `/Users/`, `/home/`) or load shared libraries via `ctypes.CDLL`.
+- **Focused modules**: Every source file under `src/` stays within `policy.toml`'s 550 production SLOC budget.

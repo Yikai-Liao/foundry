@@ -92,12 +92,14 @@ export const auxMetricDefSchema = z.strictObject({
   lower_is_better: z.boolean().default(true),
 });
 
+export const unitSchema = z.enum(["bytes", "items", "calls", "ops"]);
+
 export const operationDefSchema = z.strictObject({
   id: nonempty,
   label: nonempty,
   reference: nonempty,
   parallel_reference: nonempty.optional(),
-  unit: z.enum(["bytes", "ops", "items"]).default("ops"),
+  unit: unitSchema.default("calls"),
   primary_display: z.enum(["throughput", "latency"]).default("latency"),
   description: z.string().default(""),
   aux_metrics: z.array(auxMetricDefSchema).default([]),
@@ -221,7 +223,7 @@ export const workerCaseDescriptorSchema = z
     operation: nonempty,
     axes: z.record(z.string(), nonempty),
     work_units: positiveInt,
-    unit: z.enum(["bytes", "ops", "items"]).optional(),
+    unit: unitSchema.optional(),
     columns: z.array(nonempty).min(1),
   })
   .refine((c) => {
@@ -323,12 +325,26 @@ export const manifestSchema = z.strictObject({
   host: hostInfoSchema,
   code_delta: z
     .strictObject({
+      language: nonempty.optional(),
       baseline_loc: nonnegInt,
       current_loc: nonnegInt,
       added: nonnegInt,
       removed: nonnegInt,
       net: z.number().int(),
       subsystems: z.record(z.string(), nonnegInt).default({}),
+      languages: z
+        .record(
+          z.string(),
+          z.strictObject({
+            baseline_loc: nonnegInt,
+            current_loc: nonnegInt,
+            added: nonnegInt,
+            removed: nonnegInt,
+            net: z.number().int(),
+            subsystems: z.record(z.string(), nonnegInt).default({}),
+          }),
+        )
+        .optional(),
       files: z.array(
         z.strictObject({
           path: nonempty,

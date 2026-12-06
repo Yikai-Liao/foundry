@@ -106,10 +106,17 @@ export function summarizePairedBlocks(
   };
 }
 
+function formatDurationNs(ns: number): string {
+  if (ns >= 1e9) return `${(ns / 1e9).toPrecision(4)} s`;
+  if (ns >= 1e6) return `${(ns / 1e6).toPrecision(4)} ms`;
+  if (ns >= 1e3) return `${(ns / 1e3).toPrecision(4)} µs`;
+  return `${ns.toPrecision(4)} ns`;
+}
+
 export function formatMetricRate(
   nsPerCall: number,
   workUnits: number,
-  unit: "bytes" | "ops" | "items",
+  unit: "bytes" | "items" | "calls" | "ops",
   display: "throughput" | "latency",
 ): string {
   if (display === "throughput") {
@@ -119,14 +126,17 @@ export function formatMetricRate(
       if (perSec >= 1e6) return `${(perSec / 1e6).toFixed(2)} MB/s`;
       return `${(perSec / 1e3).toFixed(2)} KB/s`;
     }
-    const suffix = unit === "items" ? "items/s" : "ops/s";
+    const suffix = unit === "items" ? "items/s" : "calls/s";
     if (perSec >= 1e9) return `${(perSec / 1e9).toFixed(2)} G ${suffix}`;
     if (perSec >= 1e6) return `${(perSec / 1e6).toFixed(2)} M ${suffix}`;
     if (perSec >= 1e3) return `${(perSec / 1e3).toFixed(2)} K ${suffix}`;
     return `${perSec.toFixed(1)} ${suffix}`;
   }
-  if (nsPerCall >= 1e9) return `${(nsPerCall / 1e9).toPrecision(4)} s`;
-  if (nsPerCall >= 1e6) return `${(nsPerCall / 1e6).toPrecision(4)} ms`;
-  if (nsPerCall >= 1e3) return `${(nsPerCall / 1e3).toPrecision(4)} µs`;
-  return `${nsPerCall.toPrecision(4)} ns`;
+  if (unit === "items" && workUnits > 1) {
+    return `${formatDurationNs(nsPerCall / workUnits)}/item`;
+  }
+  if (unit === "bytes" && workUnits > 1) {
+    return `${formatDurationNs(nsPerCall / workUnits)}/B`;
+  }
+  return formatDurationNs(nsPerCall);
 }

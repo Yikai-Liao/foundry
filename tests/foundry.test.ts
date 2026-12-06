@@ -185,6 +185,29 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
       ).length,
       1,
     );
+    // Horizontal statement packing must split sibling statements onto distinct logical lines
+    assert.equal(
+      extractProductionLines(
+        "src/packed.cpp",
+        "int f(int x) { int a = x + 1; int b = a * 2; return b; }\n",
+      ).length,
+      3,
+    );
+    // max_loc counts AST Production SLOC so rich comments never trigger false budget failures
+    const locPolicy = policySchema.parse({
+      schema: 1,
+      max_loc: [{ name: "tight", files: ["src/*.cpp"], max_lines: 2, reason: "test" }],
+    });
+    assert.equal(
+      checkBoundariesForFile("src/ok.cpp", "// 1\n// 2\n// 3\nint a = 1;\nint b = 2;\n", locPolicy)
+        .length,
+      0,
+    );
+    assert.equal(
+      checkBoundariesForFile("src/packed_bad.cpp", "void g() { a(); b(); c(); }\n", locPolicy)
+        .length,
+      1,
+    );
     assert.equal(checkPrTitle("perf(core): vectorize delimiter scan"), null);
   });
 
@@ -292,13 +315,14 @@ describe("End-to-end C++20 pipeline, single-shard discovery & tamper rejection",
 
       assert.equal((await checkRepositoryGovernance(repoDir)).ok, true);
 
-      const corePath = join(repoDir, "src/core.cpp");
+      const corePath = join(repoDir, "cpp/src/core.cpp");
       await writeFile(
         corePath,
         `${await readFile(corePath, "utf8")}\n// comment\nnamespace demo_cpp { int tag() noexcept { return 1; } }\n`,
       );
       const locDelta = await computeCoreCodeDelta(repoDir, "HEAD");
       assert.equal(locDelta.net, 1);
+      assert.equal(locDelta.languages?.cpp?.net, 1);
 
       const catalog = loadConfigFile(join(repoDir, "bench/catalog.toml"), catalogSchema);
       const plan = loadConfigFile(join(repoDir, "bench/plans/local.toml"), planSchema);
@@ -357,6 +381,10 @@ describe("End-to-end C++20 pipeline, single-shard discovery & tamper rejection",
 
       const pairedRep = await generateBundleReport(mergedOut);
       assert.equal(pairedRep.summary.measured, 1);
+      assert.ok(pairedRep.summary.geomeanTimeRatio > 0);
+      assert.ok(
+        Math.abs(pairedRep.summary.geomeanTimeRatio * pairedRep.summary.geomeanSpeedup - 1) < 1e-3,
+      );
       assert.ok(pairedRep.comparisonSvg.includes("<svg"));
 
       const peersDir = join(tmp, "peers-bundle");

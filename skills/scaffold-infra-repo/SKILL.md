@@ -1,19 +1,19 @@
 ---
 name: scaffold-infra-repo
 description: >-
-  Scaffolds a new AI-native high-performance C++, Rust, Go, or Python+C++ infrastructure library
-  using Yikai-Liao/foundry's Day-0 iron-cage protocol (AGENTS.md, policy.toml AST boundaries &
-  Core Engine LOC budgets, uv + nanobind for Python+C++, differential oracle verification,
-  orthogonal multi-regime benchkit workers vs 3rd-party anchors, and Action CI).
+  Scaffolds a new AI-native, polyglot-ready C++, Rust, Go, or Python+C++ infrastructure library
+  using Yikai-Liao/foundry's Day-0 iron-cage protocol (Tessera multi-language layout, AGENTS.md,
+  conformance/semantics.md, docs/, policy.toml AST boundaries & per-language Core SLOC budgets,
+  uv + nanobind for Python+C++, differential oracle verification, and Action CI).
   Use this skill whenever the user wants to start, initialize, or bootstrap a new performance-critical
   systems library instead of vibe-coding in an unguarded directory.
 ---
 
-# Day-0 AI-Native Infrastructure Library Bootstrapper
+# Day-0 AI-Native Polyglot Infrastructure Library Bootstrapper
 
-Never write optimized algorithms in an empty, unguarded directory. Always erect the mechanical verification, Core Engine LOC budget, and benchmark cage **first**, commit a clean naive reference (`Commit #1`), and iterate exclusively inside the closed loop.
+Never write optimized algorithms in an empty, unguarded directory, and never dump single-language `include/` or `src/` trees directly at repository root when a library may grow native Rust/C++/Go/Python implementations. Erect the polyglot mechanical cage **first**, commit a clean naive reference (`Commit #1`), and iterate exclusively inside the closed loop.
 
-## Step 1: Generate the Foundry Skeleton
+## Step 1: Generate the Polyglot Foundry Skeleton
 
 Run the Foundry bootstrapper (`cpp`, `rust`, `go`, or `py-cpp`):
 
@@ -27,40 +27,31 @@ git init -b main
 bun install
 ```
 
-For **`py-cpp`** projects, all Python interpreters, build backends, and C++ bindings MUST be managed portably via **`uv` + `scikit-build-core` + `nanobind`** (`uv lock && uv sync --locked`, `pins.uv_lock = true`):
-- Never hardcode OS/machine paths (`/opt/homebrew`, `/Users/...`, `/home/...`) in `CMakeLists.txt` or scripts.
-- Never load `.so`/`.dylib` manually via `ctypes.CDLL`; bind C++20 modules cleanly via `nanobind` (falling back to raw CPython `Python_add_library` only for low-level PEP 523 / Vectorcall hooks that `nanobind` cannot express).
+Generated repositories follow `tessera-order`'s multi-language architecture:
+- Language implementations live in dedicated top-level directories (`cpp/`, `rust/`, `go/`, `python/`) with thin root workspace forwarders (`CMakeLists.txt`, `Cargo.toml`, `go.work`, or `pyproject.toml`). C++20 projects include `.clang-format`, `.clang-tidy`, `-Wall -Wextra -Wpedantic` (MSVC `/W4 /utf-8 /permissive-`), and `cpp/AGENTS.md` (with `cpp/CLAUDE.md -> AGENTS.md`).
+- `conformance/semantics.md` (+ `conformance/vectors/`) owns language-agnostic contracts above all language ports.
+- `docs/` (`README.md`, `guide/getting-started.md`, `design/engine.md`, `development/benchmarking.md`) owns shared design and measurement rules (`Every fact has one owner`; never create a duplicate root `ARCHITECTURE.md`).
+- `bench/` (`catalog.toml`, `plans/`, `bench/<lang>/`) keeps all benchmark code in one place with zero committed raw JSON results.
+- For **`py-cpp`**, manage interpreters, builds, and C++ bindings portably via **`uv` + `scikit-build-core` + `nanobind`** (`uv lock && uv sync --locked`, `pins.uv_lock = true`). Never hardcode host paths (`/opt/homebrew`, `/Users/`, `/home/`) or use `ctypes.CDLL`.
 
-## Step 2: Define Architecture Boundaries, Core LOC Subsystems & Orthogonal Benchmarks
+## Step 2: Define Shared Semantics, Per-Language Core SLOC & Honest Metrics
 
-1. **Architecture & Semantics (`ARCHITECTURE.md`, `conformance/semantics.md`)**:
-   - Separate the single shared `core/` engine from thin declarative `formats/` or `adapters/`.
-2. **Mechanical Policy (`policy.toml`)**:
-   - Configure `[code].core` and `[code.subsystems]` so `bun run --silent tools code` tracks AST comment/test-stripped Core Engine LOC per subsystem on every PR and `main` commit.
-   - Configure `[[max_loc]]` budgets on headers/modules to prevent special-case sprawl.
-   - Configure `[[boundaries]]` (`forbid_imports`, `forbid_patterns`) to isolate SIMD (`^hwy/`), runtime headers (`^Python\.h$`), and ban machine-local paths (`/opt/homebrew`, `ctypes\.CDLL`).
-3. **Orthogonal, Fast, Authoritative Benchmark Suite (`bench/catalog.toml`, `bench/worker.*`)**:
-   - Wire at least **one genuine 3rd-party reference anchor** (`yyjson`, `mimalloc`, stock CPython, `TBB`, etc.).
-   - Cover **all orthogonal failure modes** (e.g. polymorphic/megamorphic dispatch, cold compile tax, write barriers, cyclic/high-survival graphs) rather than cherry-picked micro-loops, calibrated so individual calls take `~0.2–2 ms` (`< 20s` local suite, `< 35s` sharded CI).
-   - Derive all inputs from `seed` (checked by Foundry's `seed=99991` canary) and verify exact 64-bit output digests outside the timer.
+1. Edit `conformance/semantics.md` and `docs/design/engine.md` before writing fast paths.
+2. Configure `policy.toml`:
+   - Configure `[code.languages.<lang>]` to count handwritten core engine files only (excluding public adapters, tests, and machine-generated tables).
+   - Add `[[boundaries]]` (`forbid_includes` / `forbid_imports` / `forbid_patterns`) to isolate SIMD (`<hwy/highway.h>`), `<Python.h>`, and internal headers.
+3. Configure `bench/catalog.toml` using first-principles physical units:
+   - `unit = "bytes"` (`GB/s`) only for conserved byte streams;
+   - `unit = "items"` (`ns/item`) for homogeneous element/allocation streams;
+   - `unit = "calls"` (`work_units = 1`, latency `ns`/`µs`/`ms`) for composite program/graph tasks (never invent synthetic `ops/s`).
 
-## Step 3: Land `Commit #1` (Clean Reference Baseline)
+## Step 3: Land `Commit #1` (Naive Reference + Oracle)
 
-1. Implement a ~50–100 line obviously-correct baseline in `src/` (zero SIMD, zero manual unrolling).
+1. Implement the simplest ~50-line baseline in `<lang>/` and wire at least one external reference anchor in `bench/<lang>/`.
 2. Verify all gates pass:
    ```sh
    bun run --silent tools check
-   bun run --silent tools code
+   bun run --silent tools code HEAD --text
    bun run --silent tools compare peers --blocks 3
    ```
-3. Commit with DCO sign-off and push:
-   ```sh
-   git add -A && git commit -s -m "feat: initialize Day-0 contract, oracle, and baseline"
-   ```
-
-## Step 4: Closed-Loop Optimization Protocol
-
-For every subsequent `perf(...)` or `refactor(...)` iteration:
-- `bun run --silent tools check` — zero AST boundary leaks, path hacks, or unscoped lint suppressions.
-- `bun run --silent tools code HEAD` — audit Core Engine LOC delta per subsystem against speedup magnitude.
-- `bun run --silent tools compare commit HEAD --pairs 10` — verify statistically significant speedup outside the 99% exact binomial ±5% deadzone with zero regressions.
+3. Commit with DCO sign-off (`git commit -s`) and push to `origin/main`.
