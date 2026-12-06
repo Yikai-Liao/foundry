@@ -201,24 +201,37 @@ export async function buildWorkerExecutable(
       await rm(bundleDir, { recursive: true, force: true });
       await mkdir(bundleDir, { recursive: true });
       await copyWorkspaceTree(checkoutRoot, bundleDir);
+      if (!existsSync(join(bundleDir, "pyproject.toml"))) {
+        throw new Error('Python worker build requires a uv-managed "pyproject.toml"');
+      }
+      const syncArgs = ["sync", "--no-editable"];
+      if (existsSync(join(bundleDir, "uv.lock"))) syncArgs.push("--locked");
+      syncArgs.push(...catalog.build.uv_args);
+      await command("uv", syncArgs, {
+        cwd: bundleDir,
+        env: {
+          UV_PROJECT_ENVIRONMENT: join(bundleDir, ".venv"),
+          FOUNDRY_BUILD_DIR: join(bundleDir, "build"),
+          FOUNDRY_OUT_BIN: destBinaryPath,
+          FOUNDRY_REPO_ROOT: originRepoRoot,
+        },
+      });
       if (catalog.build.custom_build_cmd?.length) {
-        const [prog, ...rest] = catalog.build.custom_build_cmd;
-        await command(prog!, rest, {
+        await command("uv", ["run", "--no-sync", "--", ...catalog.build.custom_build_cmd], {
           cwd: bundleDir,
           env: {
+            UV_PROJECT_ENVIRONMENT: join(bundleDir, ".venv"),
             FOUNDRY_BUILD_DIR: join(bundleDir, "build"),
             FOUNDRY_OUT_BIN: destBinaryPath,
             FOUNDRY_REPO_ROOT: originRepoRoot,
           },
         });
       }
-      const pyBin = process.env.PYTHON ?? "python3";
       const relScript = catalog.build.worker_relpath.replaceAll("\\", "/");
       const wrapper = [
         "#!/usr/bin/env sh",
         'HERE="$(cd "$(dirname "$0")" && pwd)"',
-        `export PYTHONPATH="$HERE/bundle/build/python:$HERE/bundle/python:$HERE/bundle\${PYTHONPATH:+:$PYTHONPATH}"`,
-        `exec "${pyBin}" "$HERE/bundle/${relScript}" "$@"`,
+        `exec uv run --no-sync --project "$HERE/bundle" python "$HERE/bundle/${relScript}" "$@"`,
         "",
       ].join("\n");
       await writeFile(destBinaryPath, wrapper);

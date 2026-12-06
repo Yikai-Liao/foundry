@@ -385,31 +385,35 @@ func main() {
       }),
     );
   } else {
-    // py-cpp
+    // py-cpp (uv + scikit-build-core + nanobind C++20 extension)
     await write(
       "policy.toml",
-      `# SPDX-License-Identifier: BSD-2-Clause\nschema = 1\n\n[license]\nspdx = "BSD-2-Clause"\ninclude = ["python/**/*.py", "tests/**/*.py", "bench/worker.py"]\n\n[symlinks]\n"CLAUDE.md" = "AGENTS.md"\n\n[code]\ncore = ["python/${ident}/**/*.py"]\n`,
+      `# SPDX-License-Identifier: BSD-2-Clause\nschema = 1\n\n[license]\nspdx = "BSD-2-Clause"\ninclude = ["src/**/*.cpp", "python/**/*.py", "tests/**/*.py", "bench/worker.py", "CMakeLists.txt"]\n\n[symlinks]\n"CLAUDE.md" = "AGENTS.md"\n\n[pins]\nbun_package_manager = true\nuv_lock = true\n\n[code]\ncore = ["src/**/*.cpp", "python/${ident}/**/*.py"]\n`,
+    );
+    await write(
+      "pyproject.toml",
+      `[build-system]\nrequires = ["scikit-build-core>=0.10", "nanobind>=2.4"]\nbuild-backend = "scikit_build_core.build"\n\n[project]\nname = "${name}"\nversion = "0.1.0"\nrequires-python = ">=3.11"\ndependencies = []\n\n[tool.scikit-build]\nwheel.packages = ["python/${ident}"]\ncmake.build-type = "Release"\n`,
+    );
+    await write(
+      "CMakeLists.txt",
+      `# SPDX-License-Identifier: BSD-2-Clause\ncmake_minimum_required(VERSION 3.22)\nproject(${ident} LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\nset(CMAKE_CXX_EXTENSIONS OFF)\nfind_package(Python REQUIRED COMPONENTS Interpreter Development.Module)\nfind_package(nanobind CONFIG REQUIRED)\nnanobind_add_module(_core NB_STATIC src/bindings.cpp)\ninstall(TARGETS _core LIBRARY DESTINATION ${ident})\n`,
+    );
+    await write(
+      "src/bindings.cpp",
+      `// SPDX-License-Identifier: BSD-2-Clause\n#include <nanobind/nanobind.h>\n#include <cstdint>\n\nnamespace nb = nanobind;\n\nnamespace {\nstd::uint64_t checksum_bytes(nb::bytes data) noexcept {\n  const auto* ptr = reinterpret_cast<const std::uint8_t*>(data.c_str());\n  std::uint64_t acc = 0;\n  for (std::size_t i = 0; i < data.size(); ++i) {\n    acc = (acc ^ ptr[i]) * 0x100000001b3ULL;\n  }\n  return acc;\n}\n}  // namespace\n\nNB_MODULE(_core, m) {\n  m.def("checksum_bytes", &checksum_bytes);\n}\n`,
     );
     await write(
       `python/${ident}/__init__.py`,
-      `# SPDX-License-Identifier: BSD-2-Clause\n\ndef checksum_bytes(data: bytes) -> int:\n    acc = 0\n    for b in data:\n        acc = ((acc ^ b) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF\n    return acc\n`,
+      `# SPDX-License-Identifier: BSD-2-Clause\nfrom ._core import checksum_bytes\n\n__all__ = ["checksum_bytes"]\n`,
     );
     await write(
       "tests/test_smoke.py",
-      `# SPDX-License-Identifier: BSD-2-Clause\nimport pathlib\nimport sys\nimport unittest\n\nsys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "python"))\nimport ${ident}\n\nclass SmokeTest(unittest.TestCase):\n    def test_checksum(self) -> None:\n        self.assertNotEqual(${ident}.checksum_bytes(b"hello"), 0)\n\nif __name__ == "__main__":\n    unittest.main()\n`,
+      `# SPDX-License-Identifier: BSD-2-Clause\nimport unittest\nimport ${ident}\n\nclass SmokeTest(unittest.TestCase):\n    def test_checksum(self) -> None:\n        self.assertNotEqual(${ident}.checksum_bytes(b"hello"), 0)\n\nif __name__ == "__main__":\n    unittest.main()\n`,
     );
     await copySdk("python/benchkit.py", "bench/benchkit.py");
     await write(
       "bench/worker.py",
       `# SPDX-License-Identifier: BSD-2-Clause
-from __future__ import annotations
-import pathlib
-import sys
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "python"))
-sys.path.insert(0, str(ROOT / "bench"))
-
 import benchkit
 import ${ident}
 
@@ -461,7 +465,7 @@ if __name__ == "__main__":
         name,
         owner,
         language: "python",
-        libraryPaths: ["python"],
+        libraryPaths: ["src", "python"],
         buildBlock: `type = "python"\nworker_relpath = "bench/worker.py"`,
         refLabel: "CPython Reference",
       }),

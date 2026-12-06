@@ -134,6 +134,7 @@ export const catalogSchema = z
       cargo_features: z.array(z.string()).default([]),
       go_dir: nonempty.optional(),
       go_pkg: nonempty.optional(),
+      uv_args: z.array(nonempty).default([]),
       custom_build_cmd: z.array(nonempty).optional(),
     }),
     sampling: z

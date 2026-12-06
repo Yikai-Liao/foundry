@@ -188,7 +188,9 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
     assert.equal(checkPrTitle("perf(core): vectorize delimiter scan"), null);
   });
 
-  test("enforces genuine git trailer DCO sign-offs and relocated AOT binary execution", async () => {
+  test("enforces genuine git trailer DCO sign-offs and relocated AOT binary execution", {
+    timeout: 30_000,
+  }, async () => {
     const tmp = await mkdtemp(join(tmpdir(), "foundry-dco-"));
     try {
       execFileSync("git", ["init", "-q", "-b", "main"], { cwd: tmp });
@@ -275,7 +277,9 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
 });
 
 describe("End-to-end C++20 pipeline, single-shard discovery & tamper rejection", () => {
-  test("runs paired A/B, peer blocks, 1-shard merge, tamper rejection, and history SVG", async () => {
+  test("runs paired A/B, peer blocks, 1-shard merge, tamper rejection, and history SVG", {
+    timeout: 60_000,
+  }, async () => {
     const tmp = await mkdtemp(join(tmpdir(), "foundry-e2e-"));
     try {
       const repoDir = join(tmp, "demo-cpp");

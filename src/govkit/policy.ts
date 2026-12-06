@@ -69,8 +69,9 @@ export const policySchema = z.strictObject({
   pins: z
     .strictObject({
       bun_package_manager: z.boolean().default(false),
+      uv_lock: z.boolean().default(false),
     })
-    .default({ bun_package_manager: false }),
+    .default({ bun_package_manager: false, uv_lock: false }),
   boundaries: z.array(boundaryRuleSchema).default([]),
   directory_allowlists: z.array(directoryAllowlistSchema).default([]),
   max_loc: z.array(maxLocRuleSchema).default([]),

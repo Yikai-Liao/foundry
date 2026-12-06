@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { lstat, readdir, readFile, readlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SgNode } from "@ast-grep/napi";
@@ -224,13 +225,23 @@ async function checkToolchainPins(
   paths: readonly string[],
   policy: Policy,
 ): Promise<string[]> {
-  if (!policy.pins.bun_package_manager) return [];
+  const out: string[] = [];
+  if (policy.pins.uv_lock) {
+    if (!existsSync(join(repoRoot, "pyproject.toml"))) {
+      out.push("pyproject.toml:1:1 [pin-sync] Missing pyproject.toml required by pins.uv_lock");
+    }
+    if (!existsSync(join(repoRoot, "uv.lock"))) {
+      out.push("uv.lock:1:1 [pin-sync] Missing uv.lock required by pins.uv_lock");
+    }
+  }
+  if (!policy.pins.bun_package_manager) return out;
   const pkgRaw = await readFile(join(repoRoot, "package.json"), "utf8").catch(() => null);
-  if (!pkgRaw) return ["package.json:1:1 [pin-sync] Missing package.json"];
+  if (!pkgRaw) return [...out, "package.json:1:1 [pin-sync] Missing package.json"];
   const pkg = JSON.parse(pkgRaw) as { packageManager?: string };
   const expected = /^bun@(.+)$/.exec(pkg.packageManager ?? "")?.[1];
-  if (!expected) return ['package.json:1:1 [pin-sync] Missing "packageManager": "bun@<version>"'];
-  const out: string[] = [];
+  if (!expected) {
+    return [...out, 'package.json:1:1 [pin-sync] Missing "packageManager": "bun@<version>"'];
+  }
   for (const rel of paths) {
     if (!rel.startsWith(".github/") || !rel.endsWith(".yml")) continue;
     const text = await readFile(join(repoRoot, rel), "utf8").catch(() => "");

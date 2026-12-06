@@ -31,12 +31,17 @@ function sendWorkerLines(bin: string, args: string[], lines: string[]) {
 
 describe("Multi-language Day-0 scaffolds & adversarial IPC hardening (C++, Rust, Go, Python)", () => {
   for (const lang of ["cpp", "rust", "go", "py-cpp"] as ScaffoldLang[]) {
-    test(`bootstrap --lang ${lang} passes govkit, native tests, and strict IPC checks`, async () => {
+    test(`bootstrap --lang ${lang} passes govkit, native tests, and strict IPC checks`, {
+      timeout: 60_000,
+    }, async () => {
       const tmp = await mkdtemp(join(tmpdir(), `foundry-sdk-${lang}-`));
       try {
         const name = `demo_${lang.replace("-", "_")}`;
         const repoDir = join(tmp, name);
         await scaffoldRepository({ name, lang, targetDir: repoDir });
+        if (lang === "py-cpp") {
+          execFileSync("uv", ["lock"], { cwd: repoDir });
+        }
         execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repoDir });
 
         const gov = await checkRepositoryGovernance(repoDir);
@@ -47,7 +52,9 @@ describe("Multi-language Day-0 scaffolds & adversarial IPC hardening (C++, Rust,
         } else if (lang === "go") {
           execFileSync("go", ["test", "./..."], { cwd: repoDir });
         } else if (lang === "py-cpp") {
-          execFileSync("python3", ["-m", "unittest", "discover", "-s", "tests"], { cwd: repoDir });
+          execFileSync("uv", ["run", "python", "-m", "unittest", "discover", "-s", "tests"], {
+            cwd: repoDir,
+          });
         }
 
         const catalog = loadConfigFile(join(repoDir, "bench/catalog.toml"), catalogSchema);

@@ -10,9 +10,6 @@ on:
       apt-packages:
         type: string
         default: ""
-      python-version:
-        type: string
-        default: ""
       blocks:
         type: number
         default: 9
@@ -39,15 +36,15 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang pkg-config $APT_PKGS
-      - if: inputs.python-version != ''
-        uses: astral-sh/setup-uv@v5
-      - name: Install requested Python runtime
-        if: inputs.python-version != ''
-        env:
-          PY_VER: ${{ inputs.python-version }}
+      - name: Detect uv Python project
+        id: pyproj
         run: |
-          uv python install "$PY_VER" --default --preview
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          if [ -f pyproject.toml ]; then echo "has_uv=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.pyproj.outputs.has_uv == 'true'
+        uses: astral-sh/setup-uv@v5
+      - name: Provision Python via uv from pyproject.toml
+        if: steps.pyproj.outputs.has_uv == 'true'
+        run: uv python install
       - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
         with:
           foundry-ref: ${{ inputs.foundry-ref }}
