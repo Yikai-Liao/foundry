@@ -6,7 +6,8 @@ on:
     inputs:
       language:
         type: string
-        required: true
+        required: false
+        default: ""
       cmake-test-flags:
         type: string
         default: ""

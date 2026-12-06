@@ -39,7 +39,6 @@ jobs:
 
   aot-matrix:
     needs: verify
-    if: github.event_name == 'push'
     strategy:
       fail-fast: false
       matrix:
