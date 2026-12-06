@@ -151,8 +151,12 @@ export async function generateBundleReport(
   if (manifest.code_delta) {
     const cd = manifest.code_delta;
     const sign = cd.net > 0 ? `+${cd.net}` : String(cd.net);
+    const subEntries = Object.entries(cd.subsystems);
+    const subNote = subEntries.length
+      ? `\n\nSubsystems: ${subEntries.map(([k, v]) => `\`${k}\`: **${v}**`).join(" · ")}`
+      : "";
     mdSections.push(
-      "### Core Engine Production LOC",
+      `### Core Engine Production LOC${subNote}`,
       markdownTable(
         ["Scope", "Baseline", "Current", "+Added", "-Removed", "Net"],
         [

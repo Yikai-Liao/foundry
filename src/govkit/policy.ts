@@ -53,8 +53,9 @@ export const policySchema = z.strictObject({
     .strictObject({
       core: z.array(nonempty).default([]),
       exclude: z.array(nonempty).default([]),
+      subsystems: z.record(z.string(), z.array(nonempty)).default({}),
     })
-    .default({ core: [], exclude: [] }),
+    .default({ core: [], exclude: [], subsystems: {} }),
   trusted_files: z
     .array(nonempty)
     .default([

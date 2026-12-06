@@ -200,7 +200,9 @@ export function createProgram(): Command {
             slower: summary.slower,
             withinNoise: summary.withinNoise,
             geomeanRatio: Number(summary.geomeanRatio.toFixed(4)),
+            coreLoc: codeDelta.current_loc,
             codeNetLoc: codeDelta.net,
+            coreSubsystems: codeDelta.subsystems,
             focus: summary.focus,
           };
         });
@@ -272,6 +274,8 @@ export function createProgram(): Command {
             uarch: summary.uarch,
             measured: summary.measured,
             geomeanSpeedupVsRef: Number((1 / summary.geomeanRatio).toFixed(3)),
+            coreLoc: codeDelta.current_loc,
+            coreSubsystems: codeDelta.subsystems,
             focus: summary.focus,
           };
         });

@@ -25,6 +25,11 @@ bun_package_manager = true
 [code]
 core = ["src/benchkit/**/*.ts", "src/govkit/**/*.ts", "src/bootstrap/**/*.ts"]
 
+[code.subsystems]
+benchkit = ["src/benchkit/**/*.ts"]
+govkit = ["src/govkit/**/*.ts"]
+bootstrap = ["src/bootstrap/**/*.ts"]
+
 [[boundaries]]
 name = "plot-isolation"
 files = ["src/benchkit/plot/**/*.ts"]

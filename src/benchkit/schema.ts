@@ -327,6 +327,7 @@ export const manifestSchema = z.strictObject({
       added: nonnegInt,
       removed: nonnegInt,
       net: z.number().int(),
+      subsystems: z.record(z.string(), nonnegInt).default({}),
       files: z.array(
         z.strictObject({
           path: nonempty,
@@ -418,6 +419,7 @@ export const historyRecordSchema = z.strictObject({
   compiler: nonempty,
   column: nonempty,
   core_loc: nonnegInt.optional(),
+  core_subsystems: z.record(z.string(), nonnegInt).optional(),
   ratios: z.record(z.string(), z.tuple([finitePositive, finitePositive, finitePositive])),
   ns: z.record(z.string(), z.tuple([finitePositive, finitePositive, finitePositive])),
   work_units: z.record(z.string(), positiveInt),

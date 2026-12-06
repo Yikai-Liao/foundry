@@ -86,7 +86,14 @@ export async function publishToHistoryDir(
         isa: build.isa,
         compiler: build.compiler,
         column: col,
-        ...(manifest.code_delta ? { core_loc: manifest.code_delta.current_loc } : {}),
+        ...(manifest.code_delta
+          ? {
+              core_loc: manifest.code_delta.current_loc,
+              ...(Object.keys(manifest.code_delta.subsystems).length
+                ? { core_subsystems: manifest.code_delta.subsystems }
+                : {}),
+            }
+          : {}),
         ratios,
         ns,
         work_units,

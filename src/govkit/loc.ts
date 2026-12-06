@@ -14,6 +14,7 @@ export interface CodeDeltaReport {
   added: number;
   removed: number;
   net: number;
+  subsystems: Record<string, number>;
   files: {
     path: string;
     before: number;
@@ -89,7 +90,15 @@ export async function computeCoreCodeDelta(
 ): Promise<CodeDeltaReport> {
   const policy = loadPolicy(repoRoot);
   if (!policy.code.core.length) {
-    return { baseline_loc: 0, current_loc: 0, added: 0, removed: 0, net: 0, files: [] };
+    return {
+      baseline_loc: 0,
+      current_loc: 0,
+      added: 0,
+      removed: 0,
+      net: 0,
+      subsystems: {},
+      files: [],
+    };
   }
 
   const baseSha = verifyGitCommit(repoRoot, baselineRef, allowUnbornBaseline);
@@ -136,6 +145,8 @@ export async function computeCoreCodeDelta(
   let current_loc = 0;
   let totalAdded = 0;
   let totalRemoved = 0;
+  const subsystems: Record<string, number> = {};
+  for (const name of Object.keys(policy.code.subsystems)) subsystems[name] = 0;
   const files: CodeDeltaReport["files"] = [];
 
   for (const relPath of candidates) {
@@ -145,6 +156,11 @@ export async function computeCoreCodeDelta(
     if (!baseLines.length && !currLines.length) continue;
     baseline_loc += baseLines.length;
     current_loc += currLines.length;
+    for (const [subName, subGlobs] of Object.entries(policy.code.subsystems)) {
+      if (matchesAnyGlob(relPath, subGlobs)) {
+        subsystems[subName] = (subsystems[subName] ?? 0) + currLines.length;
+      }
+    }
 
     const baseText = baseLines.length ? `${baseLines.join("\n")}\n` : "";
     const currText = currLines.length ? `${currLines.join("\n")}\n` : "";
@@ -174,6 +190,7 @@ export async function computeCoreCodeDelta(
     added: totalAdded,
     removed: totalRemoved,
     net: current_loc - baseline_loc,
+    subsystems,
     files,
   };
 }
