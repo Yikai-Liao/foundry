@@ -10,6 +10,9 @@ on:
       apt-packages:
         type: string
         default: ""
+      python-version:
+        type: string
+        default: ""
       blocks:
         type: number
         default: 9
@@ -36,6 +39,15 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang pkg-config $APT_PKGS
+      - if: inputs.python-version != ''
+        uses: astral-sh/setup-uv@v5
+      - name: Install requested Python runtime
+        if: inputs.python-version != ''
+        env:
+          PY_VER: ${{ inputs.python-version }}
+        run: |
+          uv python install "$PY_VER" --default --preview
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
         with:
           foundry-ref: ${{ inputs.foundry-ref }}
