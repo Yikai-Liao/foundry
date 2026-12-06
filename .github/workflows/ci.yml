@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: BSD-2-Clause
+name: Foundry CI & Self-Benchmark
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run lint
+      - run: bun run typecheck
+      - run: bun test
+      - name: Verify relocated AOT binary outside build tree
+        run: |
+          set -euo pipefail
+          bun run aot:build
+          reloc="$(mktemp -d)"
+          cp target/foundry-tools "$reloc/foundry"
+          cp -R node_modules "$reloc/node_modules"
+          "$reloc/foundry" check --cwd "$PWD"
+          rm -rf "$reloc"
+      - name: Dogfood self-benchmark (peer-blocks)
+        run: bun run --silent tools compare peers --blocks 3 --out target/ci-self-peers
+
+  aot-matrix:
+    needs: verify
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            asset: foundry-linux-x64
+          - runner: ubuntu-24.04-arm
+            asset: foundry-linux-arm64
+          - runner: macos-15
+            asset: foundry-darwin-arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: |
+          mkdir -p "target/dist-${{ matrix.asset }}"
+          bun build --compile src/cli.ts --outfile "target/dist-${{ matrix.asset }}/foundry"
+          cp -R node_modules "target/dist-${{ matrix.asset }}/node_modules"
+          cp -R sdk "target/dist-${{ matrix.asset }}/sdk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: target/dist-${{ matrix.asset }}/
+          retention-days: 14

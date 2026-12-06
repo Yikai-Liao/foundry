@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: BSD-2-Clause
+name: Reusable PR Paired Benchmark Gate
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: "ubuntu-24.04-arm"
+      apt-packages:
+        type: string
+        default: ""
+      publish:
+        type: boolean
+        default: true
+      foundry-ref:
+        type: string
+        default: "main"
+
+permissions:
+  contents: write
+  checks: write
+  pull-requests: write
+
+jobs:
+  prepare:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      kind: ${{ steps.prep.outputs.kind }}
+      project: ${{ steps.prep.outputs.project }}
+      matrix: ${{ steps.prep.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install native packages
+        if: inputs.apt-packages != ''
+        env:
+          APT_PKGS: ${{ inputs.apt-packages }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang pkg-config $APT_PKGS
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+        with:
+          foundry-ref: ${{ inputs.foundry-ref }}
+          with-bun: "false"
+      - name: Build baseline and PR head once
+        id: prep
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CC: clang
+          CXX: clang++
+        run: |
+          set -euo pipefail
+          baseline=$(git merge-base "$BASE_SHA" HEAD)
+          out=$(foundry continuous prepare "$baseline" --out bench/results/prepared)
+          kind=$(node -e 'console.log(JSON.parse(process.argv[1]).result.kind)' "$out")
+          project=$(node -e 'console.log(JSON.parse(process.argv[1]).result.project)' "$out")
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "project=$project" >> "$GITHUB_OUTPUT"
+          if [ "$kind" = "ready" ]; then
+            matrix=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).result.matrix))' "$out")
+            echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Retain preparation log
+        if: always()
+        run: |
+          mkdir -p bench/results/prepared
+          [ ! -f bench/results/prepared.log ] || cp bench/results/prepared.log bench/results/prepared/preparation.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prepared-revisions-${{ github.run_attempt }}
+          path: bench/results/prepared/
+          retention-days: 7
+
+  measure:
+    needs: prepare
+    if: needs.prepare.outputs.kind == 'ready'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install runtime native packages
+        if: inputs.apt-packages != ''
+        env:
+          APT_PKGS: ${{ inputs.apt-packages }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq $APT_PKGS
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+        with:
+          foundry-ref: ${{ inputs.foundry-ref }}
+          with-bun: "false"
+      - uses: actions/download-artifact@v4
+        with:
+          name: prepared-revisions-${{ github.run_attempt }}
+          path: bench/results/prepared
+      - name: Run lockstep paired shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          chmod +x bench/results/prepared/bin/baseline/worker bench/results/prepared/bin/current/worker
+          foundry continuous measure bench/results/prepared --shard "$SHARD" --require-aslr-off --out "bench/results/${{ matrix.artifact }}"
+      - name: Retain shard log
+        if: always()
+        run: |
+          mkdir -p "bench/results/${{ matrix.artifact }}"
+          [ ! -f "bench/results/${{ matrix.artifact }}.log" ] || cp "bench/results/${{ matrix.artifact }}.log" "bench/results/${{ matrix.artifact }}/measurement.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.artifact }}-${{ github.run_attempt }}
+          path: |
+            bench/results/${{ matrix.artifact }}/
+            !bench/results/${{ matrix.artifact }}/bin/**
+          retention-days: 14
+
+  report:
+    needs: [prepare, measure]
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+        with:
+          foundry-ref: ${{ inputs.foundry-ref }}
+          with-bun: "false"
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.kind == 'ready'
+        with:
+          name: prepared-revisions-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/prepared
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.kind == 'ready' && needs.measure.result == 'success'
+        with:
+          pattern: paired-shard-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shards
+      - name: Publish Check Run, SVGs & PR report
+        env:
+          GITHUB_TOKEN: ${{ inputs.publish && github.token || '' }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PREP_KIND: ${{ needs.prepare.outputs.kind }}
+          PROJECT_ID: ${{ needs.prepare.outputs.project }}
+          MEASURE_RES: ${{ needs.measure.result }}
+        run: |
+          set -euo pipefail
+          if [ "$PREP_KIND" = "no-baseline" ]; then
+            foundry continuous publish-pr \
+              --no-baseline \
+              --project "$PROJECT_ID" \
+              --out "${RUNNER_TEMP}/merged-report" \
+              --pr "$PR_NUMBER" \
+              --sha "$HEAD_SHA" \
+              ${{ inputs.publish && '--publish' || '' }}
+          elif [ "$MEASURE_RES" != "success" ]; then
+            echo "Prepare or measurement shards did not complete cleanly (prepare=${PREP_KIND}, measure=${MEASURE_RES})." >&2
+            exit 1
+          else
+            foundry continuous publish-pr \
+              --prepared "${RUNNER_TEMP}/prepared" \
+              --shards "${RUNNER_TEMP}/shards" \
+              --out "${RUNNER_TEMP}/merged-report" \
+              --pr "$PR_NUMBER" \
+              --sha "$HEAD_SHA" \
+              ${{ inputs.publish && '--publish' || '' }}
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr-benchmark-report-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/merged-report/
+          retention-days: 14
+          if-no-files-found: ignore

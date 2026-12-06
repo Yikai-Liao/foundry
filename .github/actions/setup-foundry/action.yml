@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: BSD-2-Clause
+name: Setup Foundry CLI
+description: Install Foundry CLI from cached AOT bundle (<0.5s) or build into stable cache path on miss.
+inputs:
+  foundry-ref:
+    description: "Git ref of Yikai-Liao/foundry"
+    default: "main"
+  with-bun:
+    description: "Also install Bun when child repo runs bun scripts directly"
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - if: inputs.with-bun == 'true'
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: "1.4.5"
+
+    - name: Resolve Foundry ref SHA
+      id: resolve
+      shell: bash
+      env:
+        FOUNDRY_REF: ${{ inputs.foundry-ref }}
+      run: |
+        set -euo pipefail
+        sha=$(git ls-remote https://github.com/Yikai-Liao/foundry.git "$FOUNDRY_REF" | head -n1 | cut -f1)
+        if [ -z "$sha" ]; then sha="$FOUNDRY_REF"; fi
+        echo "sha=$sha" >> "$GITHUB_OUTPUT"
+        echo "dist=${HOME}/.cache/foundry-dist/${sha}" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Foundry AOT bundle
+      id: cache-aot
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.resolve.outputs.dist }}
+        key: foundry-aot-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve.outputs.sha }}
+
+    - name: Build Foundry AOT bundle in place on cache miss
+      if: steps.cache-aot.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        FOUNDRY_SHA: ${{ steps.resolve.outputs.sha }}
+        DIST_DIR: ${{ steps.resolve.outputs.dist }}
+      run: |
+        set -euo pipefail
+        if ! command -v bun >/dev/null 2>&1; then
+          curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.5"
+          export PATH="$HOME/.bun/bin:$PATH"
+        fi
+        rm -rf "$DIST_DIR"
+        mkdir -p "$DIST_DIR/src-build"
+        git init -q "$DIST_DIR/src-build"
+        git -C "$DIST_DIR/src-build" remote add origin https://github.com/Yikai-Liao/foundry.git
+        git -C "$DIST_DIR/src-build" fetch --depth=1 origin "$FOUNDRY_SHA"
+        git -C "$DIST_DIR/src-build" checkout -q FETCH_HEAD
+        (cd "$DIST_DIR/src-build" && bun install --frozen-lockfile --ignore-scripts)
+        bun build --compile "$DIST_DIR/src-build/src/cli.ts" --outfile "$DIST_DIR/foundry"
+        mv "$DIST_DIR/src-build/node_modules" "$DIST_DIR/node_modules"
+        mv "$DIST_DIR/src-build/sdk" "$DIST_DIR/sdk"
+        rm -rf "$DIST_DIR/src-build"
+        chmod +x "$DIST_DIR/foundry"
+
+    - name: Expose Foundry on PATH
+      shell: bash
+      env:
+        DIST_DIR: ${{ steps.resolve.outputs.dist }}
+      run: |
+        chmod +x "$DIST_DIR/foundry"
+        echo "$DIST_DIR" >> "$GITHUB_PATH"

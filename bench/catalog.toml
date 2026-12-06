@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: BSD-2-Clause
+schema = 1
+
+[project]
+id = "foundry"
+title = "Foundry"
+repo = "Yikai-Liao/foundry"
+primary = "foundry"
+language = "ts"
+library_paths = ["src"]
+
+[build]
+type = "custom"
+worker_relpath = "target/foundry-self-worker"
+custom_build_cmd = ["bun", "build", "--compile", "bench/worker.ts", "--outfile", "target/foundry-self-worker"]
+
+[[axes]]
+id = "subsystem"
+label = "Subsystem"
+
+[[implementations]]
+id = "foundry"
+label = "Foundry AST Engine"
+role = "primary"
+language = "ts"
+
+[[implementations]]
+id = "ast-leaf-walk"
+label = "N-API Full Leaf Walk"
+role = "reference"
+language = "ts"
+
+[[operations]]
+id = "ast_loc"
+label = "AST Production LOC Pass"
+reference = "ast-leaf-walk"
+unit = "bytes"
+primary_display = "throughput"

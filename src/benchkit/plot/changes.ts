@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: BSD-2-Clause
+
+import * as Plot from "@observablehq/plot";
+import { ink, label, rowName } from "./annotations.ts";
+import { renderFigure } from "./figure.ts";
+import {
+  type Headline,
+  matrixLayout,
+  matrixPanelHeader,
+  type NameCell,
+  nameWidth,
+  placeGroups,
+} from "./layout.ts";
+import { theme } from "./theme.ts";
+
+export interface ChangeCell {
+  change: number;
+  value: string;
+  status: "slower" | "faster" | "within";
+  major: boolean;
+}
+
+export interface ChangeChart {
+  id?: string;
+  title: NameCell;
+  description: string;
+  headline: string;
+  columns: Headline[];
+  groups: { title: string; rows: { name: NameCell; cells: (ChangeCell | null)[] }[] }[];
+  folded?: string;
+  majorLabel: string;
+}
+
+const percent = new Intl.NumberFormat("en-US", {
+  style: "percent",
+  maximumFractionDigits: 2,
+  signDisplay: "exceptZero",
+});
+const tickLabel = (value: number) => (value === 0 ? "0" : percent.format(value).replace("-", "−"));
+
+export function renderChanges(spec: ChangeChart): string {
+  const rows = spec.groups.flatMap((group) => group.rows);
+  if (!rows.length || !spec.columns.length) {
+    throw new Error("A change chart requires rows and columns");
+  }
+  const { W: width, cols } = matrixLayout(
+    spec.columns.length,
+    nameWidth([spec.title, ...rows.map((row) => row.name)]),
+  );
+  const { pad, row: rowHeight } = theme.layout;
+  const { top, y, groups } = placeGroups(spec.groups, rowHeight);
+  const bottom = y + (spec.folded ? 22 : 0) + 4;
+  const height = bottom + 52;
+  const values = rows.flatMap((row) =>
+    row.cells.flatMap((cell) => (cell === null ? [] : [cell.change])),
+  );
+  const low = Math.min(-0.05, ...values);
+  const high = Math.max(0.05, ...values);
+  const annotations = matrixPanelHeader(spec.title, spec.columns, cols, width);
+  for (const group of groups) {
+    annotations.push(
+      label(group.title, pad, group.titleY, { size: 10.5, caps: true, tone: ink.muted }),
+    );
+    for (const { row, cy } of group.placed) {
+      annotations.push(...rowName(row.name, cy));
+      row.cells.forEach((cell, index) => {
+        if (cell) {
+          annotations.push(
+            label(cell.value, cols[index]!.right, cy + 4, {
+              size: 12,
+              tone: cell.status === "within" ? ink.muted : ink.text,
+              strong: cell.status !== "within",
+              anchor: "end",
+            }),
+          );
+        }
+      });
+    }
+  }
+  if (spec.folded) {
+    annotations.push(label(spec.folded, pad, bottom - 10, { size: 11, tone: ink.muted }));
+  }
+  const layers: Plot.PlotOptions[] = cols.map((column, index) => {
+    const cells = groups.flatMap((group) =>
+      group.placed.flatMap(({ row, cy }) => {
+        const cell = row.cells[index];
+        return cell === null ? [] : [{ ...cell, cy }];
+      }),
+    );
+    const alert = cells.filter((cell) => cell.status !== "within");
+    const quiet = cells.filter((cell) => cell.status === "within");
+    const ticks = Math.max(1, (column.plotR - column.left - 16) / 64);
+    return {
+      x: {
+        type: "linear",
+        domain: [low, high === low ? low + 1e-9 : high],
+        range: [column.left + 8, column.plotR - 8],
+        nice: false,
+      },
+      marks: [
+        Plot.gridX({ ticks, y1: top, y2: bottom, stroke: ink.rule, strokeOpacity: 1 }),
+        Plot.ruleX([0], { y1: top, y2: bottom, stroke: ink.axis }),
+        Plot.axisX({
+          ticks,
+          y: bottom,
+          tickSize: 0,
+          tickPadding: 9,
+          fontSize: 10,
+          tickFormat: tickLabel,
+          label: null,
+          color: ink.muted,
+        }),
+        Plot.ruleY(alert, {
+          y: "cy",
+          x1: 0,
+          x2: "change",
+          stroke: (cell: ChangeCell) => (cell.status === "slower" ? ink.radix : ink.primary),
+          strokeWidth: 2,
+          strokeLinecap: "round",
+        }),
+        Plot.dot(quiet, {
+          x: "change",
+          y: "cy",
+          r: 3.5,
+          fill: ink.panel,
+          stroke: ink.axis,
+          strokeWidth: 1.5,
+        }),
+        Plot.dot(alert, {
+          x: "change",
+          y: "cy",
+          r: (cell: ChangeCell) => (cell.major ? 5.5 : 4),
+          fill: (cell: ChangeCell) => (cell.status === "slower" ? ink.radix : ink.primary),
+          stroke: ink.panel,
+          strokeWidth: 2,
+        }),
+      ],
+    };
+  });
+  const legendY = bottom + 38;
+  annotations.push(
+    Plot.dot([[pad + 4, legendY - 4]], { r: 4, fill: ink.radix }),
+    Plot.dot([[pad + 14, legendY - 4]], { r: 4, fill: ink.primary }),
+    label("alert", pad + 24, legendY, { size: 11, tone: ink.muted }),
+    Plot.dot([[pad + 66, legendY - 4]], {
+      r: 3.5,
+      fill: ink.panel,
+      stroke: ink.axis,
+      strokeWidth: 1.5,
+    }),
+    label("within noise", pad + 76, legendY, { size: 11, tone: ink.muted }),
+    Plot.dot([[pad + 168, legendY - 4]], { r: 5.5, fill: ink.text }),
+    label(spec.majorLabel, pad + 179, legendY, { size: 11, tone: ink.muted }),
+    label("more time →", width - pad, legendY, { size: 11, tone: ink.radix, anchor: "end" }),
+    label("← less time", width - pad - 85, legendY, { size: 11, tone: ink.primary, anchor: "end" }),
+  );
+  layers.push({ marks: annotations });
+  return renderFigure(
+    { width, height, id: spec.id, title: spec.headline, description: spec.description },
+    layers,
+  );
+}

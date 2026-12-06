@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: BSD-2-Clause
+name: Reusable Governance & Sanitizer Gate
+
+on:
+  workflow_call:
+    inputs:
+      language:
+        type: string
+        required: true
+      cmake-test-flags:
+        type: string
+        default: ""
+      apt-packages:
+        type: string
+        default: ""
+      foundry-ref:
+        type: string
+        default: "main"
+
+permissions:
+  contents: read
+
+jobs:
+  policy-and-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+        with:
+          foundry-ref: ${{ inputs.foundry-ref }}
+
+      - name: Check PR title & DCO sign-off
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          foundry title "$PR_TITLE"
+          foundry dco "$BASE_SHA" HEAD
+
+      - name: Run govkit AST architecture, SPDX, symlink & lint-suppression gate
+        run: foundry check
+
+      - name: Install C++ toolchain and native dependencies
+        if: inputs.language == 'cpp'
+        env:
+          APT_PKGS: ${{ inputs.apt-packages }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang ninja-build pkg-config $APT_PKGS
+
+      - name: C++ Release + ASan/UBSan test suite
+        if: inputs.language == 'cpp'
+        env:
+          EXTRA_FLAGS: ${{ inputs.cmake-test-flags }}
+        run: |
+          set -euo pipefail
+          cmake -S . -B build-rel -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ $EXTRA_FLAGS
+          cmake --build build-rel -j
+          ctest --test-dir build-rel --output-on-failure
+
+          cmake -S . -B build-san -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" $EXTRA_FLAGS
+          cmake --build build-san -j
+          ctest --test-dir build-san --output-on-failure
+
+      - name: Rust Clippy + Test suite
+        if: inputs.language == 'rust'
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace --all-targets
+
+      - name: Go Vet + Race Test suite
+        if: inputs.language == 'go'
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      - name: Python Test suite
+        if: inputs.language == 'py-cpp' || inputs.language == 'python'
+        run: python3 -m unittest discover -s tests

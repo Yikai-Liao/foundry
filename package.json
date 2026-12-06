@@ -1,0 +1,53 @@
+{
+  "name": "@yikai/foundry",
+  "version": "0.1.0",
+  "license": "BSD-2-Clause",
+  "description": "Unified benchmark engine (benchkit), AI-native governance (govkit), and Day-0 scaffolder for systems libraries",
+  "type": "module",
+  "bin": {
+    "foundry": "./src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./cli": "./src/cli.ts",
+    "./benchkit": "./src/benchkit/index.ts",
+    "./govkit": "./src/govkit/index.ts",
+    "./plot": "./src/benchkit/plot/index.ts"
+  },
+  "scripts": {
+    "tools": "bun src/cli.ts",
+    "lint": "bun run --bun biome ci . && bun src/cli.ts check",
+    "format": "bun run --bun biome check --write .",
+    "test": "bun test --timeout 30000 ./tests",
+    "typecheck": "bun run --bun tsc --noEmit",
+    "aot:build": "bun build --compile src/cli.ts --outfile target/foundry-tools"
+  },
+  "dependencies": {
+    "@actions/github": "^9.0.0",
+    "@ast-grep/lang-c": "^0.0.6",
+    "@ast-grep/lang-cpp": "^0.0.6",
+    "@ast-grep/lang-go": "^0.0.6",
+    "@ast-grep/lang-python": "^0.0.6",
+    "@ast-grep/lang-rust": "0.0.7",
+    "@ast-grep/napi": "0.51.2",
+    "@observablehq/plot": "^0.6.19",
+    "commander": "^15.1.0",
+    "diff": "8.0.2",
+    "linkedom": "^0.18.15",
+    "proper-lockfile": "4.1.2",
+    "smol-toml": "^1.9.1",
+    "string-pixel-width": "^1.11.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.6",
+    "@types/node": "^24.0.0",
+    "@types/proper-lockfile": "4.1.4",
+    "@types/string-pixel-width": "^1.11.0",
+    "typescript": "^5.9.0"
+  },
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "packageManager": "bun@1.4.5"
+}

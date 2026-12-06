@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: BSD-2-Clause
+name: Push Benchmark Data
+description: Atomically append Action-native peer-blocks RunBundle to the orphan benchmark-data branch with 3x rebase retry.
+inputs:
+  bundle-dir:
+    description: "Path to measured peer-blocks RunBundle directory"
+    required: true
+  summary:
+    description: "Commit summary subject"
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BUNDLE_DIR: ${{ inputs.bundle-dir }}
+        SUMMARY: ${{ inputs.summary }}
+      run: |
+        set -euo pipefail
+        gh auth setup-git
+        hist_dir="${RUNNER_TEMP}/benchmark-data-work"
+        bundle_abs="$(cd "$BUNDLE_DIR" && pwd)"
+        for attempt in 1 2 3; do
+          rm -rf "$hist_dir"
+          git init -q "$hist_dir"
+          cd "$hist_dir"
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          status=0
+          git ls-remote --exit-code --heads origin benchmark-data >/dev/null 2>&1 || status=$?
+          if [ "$status" -eq 0 ]; then
+            git fetch --depth=1 origin benchmark-data
+            git checkout -f -B benchmark-data FETCH_HEAD
+            git clean -fdq
+          elif [ "$status" -eq 2 ]; then
+            git checkout --orphan benchmark-data
+            git rm -rf --quiet --ignore-unmatch .
+            git clean -fdq
+          else
+            exit 1
+          fi
+
+          foundry continuous publish-history "$bundle_abs" "$hist_dir"
+          git add -A
+          if git diff --cached --quiet; then
+            break
+          fi
+          git commit -s -m "chore(bench): record ${SUMMARY} (${GITHUB_SHA:0:7})"
+          if git push origin HEAD:refs/heads/benchmark-data; then
+            break
+          fi
+          [ "$attempt" != 3 ] || exit 1
+        done

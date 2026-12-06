@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: BSD-2-Clause
+name: Reusable Action-Native Main Anchor Tracking
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: "ubuntu-24.04-arm"
+      apt-packages:
+        type: string
+        default: ""
+      blocks:
+        type: number
+        default: 9
+      foundry-ref:
+        type: string
+        default: "main"
+
+permissions:
+  contents: write
+
+jobs:
+  track-anchors:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install native packages
+        if: inputs.apt-packages != ''
+        env:
+          APT_PKGS: ${{ inputs.apt-packages }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang pkg-config $APT_PKGS
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+        with:
+          foundry-ref: ${{ inputs.foundry-ref }}
+          with-bun: "false"
+      - name: Measure shuffled A/A-controlled blocks against 3rd-party anchors
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          foundry compare peers --plan continuous --blocks "${{ inputs.blocks }}" --out bench/results/main-peers
+      - name: Publish anchor-normalized history & preview SVG to benchmark-data
+        uses: Yikai-Liao/foundry/.github/actions/push-benchmark-data@main
+        with:
+          bundle-dir: bench/results/main-peers
+          summary: main anchor tracking
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: main-benchmark-bundle
+          path: |
+            bench/results/main-peers/
+            !bench/results/main-peers/bin/**
+          retention-days: 14

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Foundry self-dogfooded governance policy
+schema = 1
+
+[license]
+spdx = "BSD-2-Clause"
+include = [
+  "src/**/*.ts",
+  "tests/**/*.ts",
+  "bench/**/*.ts",
+  "sdk/**/*",
+  ".github/workflows/*.yml",
+  ".github/actions/**/*.yml",
+  "policy.toml",
+  "bench/catalog.toml",
+  "bench/plans/*.toml",
+]
+
+[symlinks]
+"CLAUDE.md" = "AGENTS.md"
+
+[pins]
+bun_package_manager = true
+
+[code]
+core = ["src/benchkit/**/*.ts", "src/govkit/**/*.ts", "src/bootstrap/**/*.ts"]
+
+[[boundaries]]
+name = "plot-isolation"
+files = ["src/benchkit/plot/**/*.ts"]
+allow_external = ["@observablehq/plot", "linkedom/worker", "string-pixel-width"]
+allow_relative_prefix = "src/benchkit/plot/"
+reason = "Plot modules must stay pure data-in/SVG-out for both CLI and browser rendering."
+
+[[boundaries]]
+name = "govkit-isolation"
+files = ["src/govkit/**/*.ts"]
+allow_relative_prefix = "src/govkit/"
+forbid_imports = ["@yikai/foundry/benchkit", "benchkit", "bootstrap"]
+reason = "govkit must stay independent of benchkit and bootstrap."
+
+[[max_loc]]
+name = "concise-modules"
+files = ["src/**/*.ts"]
+max_lines = 550
+reason = "Keep every Foundry module focused and under 550 lines; split orthogonal responsibilities rather than growing god-files."
