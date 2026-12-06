@@ -48,6 +48,27 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang pkg-config ccache $APT_PKGS
+      - name: Detect runner CPU fingerprint
+        id: cpu
+        run: |
+          set -euo pipefail
+          arch=$(uname -m)
+          hash_cmd() { sha256sum 2>/dev/null || shasum -a 256; }
+          sig=""
+          if command -v clang >/dev/null 2>&1; then
+            flag="-march=native"
+            case "$arch" in arm64|aarch64) flag="-mcpu=native" ;; esac
+            if cc1=$(clang "$flag" -### -c -x c /dev/null 2>&1) && defs=$(clang "$flag" -E -dM -x c /dev/null 2>/dev/null); then
+              target_tokens=$(printf '%s\n' "$cc1" | grep -oE '"-(target-cpu|tune-cpu|target-feature)" "[^"]*"' | sort || true)
+              if [ -n "$target_tokens" ] || [ -n "$defs" ]; then
+                sig=$({ printf '%s\n' "$target_tokens"; printf '%s\n' "$defs" | sort; } | hash_cmd | cut -c1-12)
+              fi
+            fi
+          fi
+          if [ -z "$sig" ]; then
+            sig=$({ lscpu 2>/dev/null || sysctl -n machdep.cpu.brand_string 2>/dev/null || echo "$arch"; } | hash_cmd | cut -c1-12)
+          fi
+          echo "id=${arch}-${sig}" >> "$GITHUB_OUTPUT"
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         env:
@@ -55,7 +76,7 @@ jobs:
         with:
           variant: ccache
           max-size: 1G
-          key: bench-ccache-${{ inputs.runner }}-${{ inputs.language || 'default' }}-${{ github.repository }}
+          key: bench-ccache-${{ inputs.runner }}-${{ steps.cpu.outputs.id }}-${{ inputs.language || 'default' }}-${{ github.repository }}
           update-package-index: ${{ runner.os == 'Linux' && inputs.apt-packages == '' }}
       - name: Detect uv Python project
         id: pyproj
