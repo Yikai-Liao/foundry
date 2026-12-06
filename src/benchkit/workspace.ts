@@ -204,7 +204,7 @@ export async function buildWorkerExecutable(
       if (!existsSync(join(bundleDir, "pyproject.toml"))) {
         throw new Error('Python worker build requires a uv-managed "pyproject.toml"');
       }
-      const syncArgs = ["sync", "--no-editable"];
+      const syncArgs = ["sync", "--no-editable", "--no-dev"];
       if (existsSync(join(bundleDir, "uv.lock"))) syncArgs.push("--locked");
       syncArgs.push(...catalog.build.uv_args);
       await command("uv", syncArgs, {
