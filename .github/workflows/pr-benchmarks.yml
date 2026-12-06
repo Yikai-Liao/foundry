@@ -47,13 +47,24 @@ jobs:
           APT_PKGS: ${{ inputs.apt-packages }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang pkg-config $APT_PKGS
+          sudo apt-get install -y -qq clang pkg-config ccache $APT_PKGS
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+        with:
+          variant: ccache
+          max-size: 1G
+          key: bench-ccache-${{ inputs.runner }}-${{ inputs.language || 'default' }}-${{ github.repository }}
+          update-package-index: ${{ runner.os == 'Linux' && inputs.apt-packages == '' }}
       - name: Detect uv Python project
         id: pyproj
         run: |
           if [ -f pyproject.toml ]; then echo "has_uv=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.pyproj.outputs.has_uv == 'true'
         uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
       - name: Provision Python via uv from pyproject.toml
         if: steps.pyproj.outputs.has_uv == 'true'
         run: uv python install
@@ -68,12 +79,23 @@ jobs:
           BENCH_LANG: ${{ inputs.language }}
           CC: clang
           CXX: clang++
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CCACHE_NOHASHDIR: "true"
+          CCACHE_SLOPPINESS: "pch_defines,time_macros,locale"
+          TMPDIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
+          runner_work="$(dirname "$RUNNER_TEMP")"
+          case "$GITHUB_WORKSPACE" in
+            "$runner_work"/*) export CCACHE_BASEDIR="$runner_work" ;;
+            *) export CCACHE_BASEDIR="$GITHUB_WORKSPACE" ;;
+          esac
           baseline=$(git merge-base "$BASE_SHA" HEAD)
           lang_arg=()
           if [ -n "$BENCH_LANG" ]; then lang_arg=(--lang "$BENCH_LANG"); fi
-          out=$(foundry continuous prepare "$baseline" "${lang_arg[@]}" --out bench/results/prepared)
+          out=$(foundry continuous prepare "$baseline" ${lang_arg[@]+"${lang_arg[@]}"} --out bench/results/prepared)
           kind=$(node -e 'console.log(JSON.parse(process.argv[1]).result.kind)' "$out")
           project=$(node -e 'console.log(JSON.parse(process.argv[1]).result.project)' "$out")
           echo "kind=$kind" >> "$GITHUB_OUTPUT"
@@ -129,6 +151,8 @@ jobs:
           if [ -f pyproject.toml ]; then echo "has_uv=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.pyproj.outputs.has_uv == 'true'
         uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
       - name: Provision Python via uv from pyproject.toml
         if: steps.pyproj.outputs.has_uv == 'true'
         run: uv python install
