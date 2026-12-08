@@ -110,14 +110,12 @@ export interface PrDiffSummary {
 
 function targetExists(repoRoot: string, headSha: string | null, relPath: string): boolean {
   try {
-    if (headSha) {
+    if (headSha)
       execFileSync("git", ["cat-file", "-e", `${headSha}:${relPath}`], {
         cwd: repoRoot,
         stdio: "ignore",
       });
-    } else {
-      lstatSync(join(repoRoot, relPath));
-    }
+    else lstatSync(join(repoRoot, relPath));
     return true;
   } catch {
     return false;
@@ -130,7 +128,7 @@ export function checkPrDiffBudget(
   baseRef: string,
   policy: Policy,
   headRef?: string,
-): { summary: PrDiffSummary; changedPaths: string[]; diagnostics: string[] } {
+) {
   const baseSha = verifyGitCommit(repoRoot, baseRef, false)!;
   const headSha = headRef ? verifyGitCommit(repoRoot, headRef, false)! : null;
   const anchor = headSha ?? verifyGitCommit(repoRoot, "HEAD", true);
@@ -235,17 +233,14 @@ export function checkPrDiffBudget(
     }
   }
 
-  return {
-    summary: {
-      baseSha,
-      headSha,
-      changedFiles,
-      addedLines,
-      removedLines,
-      netAddedLines,
-      pureDeletion,
-    },
-    changedPaths: [...touched].sort(),
-    diagnostics,
+  const summary: PrDiffSummary = {
+    baseSha,
+    headSha,
+    changedFiles,
+    addedLines,
+    removedLines,
+    netAddedLines,
+    pureDeletion,
   };
+  return { summary, changedPaths: [...touched].sort(), diagnostics };
 }

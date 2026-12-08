@@ -319,27 +319,23 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
       ])
         git(...a);
 
-      // 1. Nine true file deletions (> default max_changed_files=8) pass pure-deletion exemption.
       for (const n of nine) await rm(join(tmp, "src", n));
       let rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
       assert.equal(rep.ok && rep.prDiff?.pureDeletion && rep.prDiff.changedFiles === 9, true);
       git("add", "-A");
       git("commit", "-qm", "chore: delete nine dead files");
 
-      // 2. Nine unchanged renames are NOT pure deletions and must fail the 8-file limit.
       for (const n of nine) git("mv", `src/r_${n}`, `src/m_${n}`);
       git("commit", "-qm", "refactor: rename nine files");
       rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD~1", headRef: "HEAD" });
       assert.equal(!rep.ok && rep.prDiff?.pureDeletion === false, true);
       assert.ok(rep.diagnostics.some((d) => d.includes("modifies 9 files")));
 
-      // 3. Nine empty-file additions are NOT pure deletions and must fail the 8-file limit.
       for (const n of nine) await writeFile(join(tmp, "src", `empty_${n}`), "");
       rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
       assert.equal(!rep.ok && rep.prDiff?.pureDeletion === false, true);
       for (const n of nine) await rm(join(tmp, "src", `empty_${n}`));
 
-      // 4. Single binary-only addition under budget fails `[pr-binary]`; in-budget text passes; over-budget text fails `[pr-size]`.
       await writeFile(join(tmp, "src/blob.bin"), Buffer.from([0, 1, 2, 3]));
       rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
       assert.equal(!rep.ok && rep.diagnostics.some((d) => d.includes("[pr-binary]")), true);
