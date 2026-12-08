@@ -151,10 +151,11 @@ export function checkPrDiffBudget(
   const tokens = execFileSync("git", diffArgs, { cwd: repoRoot, encoding: "utf8" }).split("\0");
   const seen = new Set<string>();
   const touched = new Set<string>();
+  const binaryPaths: string[] = [];
   let changedFiles = 0;
+  let survivingFiles = 0;
   let addedLines = 0;
   let removedLines = 0;
-  let nonDeletedBinaries = 0;
 
   for (let i = 0; i < tokens.length && tokens[i] !== ""; ) {
     const entry = tokens[i]!;
@@ -172,8 +173,10 @@ export function checkPrDiffBudget(
     touched.add(relPath);
     if (matchesAnyGlob(relPath, policy.pr.exclude)) continue;
     changedFiles += 1;
+    const exists = Boolean(oldPath) || targetExists(repoRoot, headSha, relPath);
+    if (exists) survivingFiles += 1;
     if (addStr === "-" || delStr === "-") {
-      if (targetExists(repoRoot, headSha, relPath)) nonDeletedBinaries += 1;
+      if (exists) binaryPaths.push(relPath);
     } else {
       addedLines += Number(addStr);
       removedLines += Number(delStr);
@@ -195,25 +198,30 @@ export function checkPrDiffBudget(
       } catch {
         st = null;
       }
-      if (!st?.isFile() || st.isSymbolicLink()) continue;
+      if (!st || (!st.isFile() && !st.isSymbolicLink())) continue;
       seen.add(relPath);
       touched.add(relPath);
       if (matchesAnyGlob(relPath, policy.pr.exclude)) continue;
       changedFiles += 1;
-      const buf = readFileSync(join(repoRoot, relPath));
-      if (buf.includes(0)) nonDeletedBinaries += 1;
-      else if (buf.length > 0) {
-        addedLines += buf
-          .toString("utf8")
-          .replace(/\r?\n$/, "")
-          .split("\n").length;
+      survivingFiles += 1;
+      if (st.isFile()) {
+        const buf = readFileSync(join(repoRoot, relPath));
+        if (buf.includes(0)) binaryPaths.push(relPath);
+        else if (buf.length > 0) {
+          addedLines += buf
+            .toString("utf8")
+            .replace(/\r?\n$/, "")
+            .split("\n").length;
+        }
       }
     }
   }
 
   const netAddedLines = Math.max(0, addedLines - removedLines);
-  const pureDeletion = changedFiles > 0 && addedLines === 0 && nonDeletedBinaries === 0;
-  const diagnostics: string[] = [];
+  const pureDeletion = changedFiles > 0 && survivingFiles === 0;
+  const diagnostics = binaryPaths.map(
+    (p) => `${p}:1:1 [pr-binary] Binary file additions or modifications are forbidden`,
+  );
   if (!(policy.pr.exempt_pure_deletion && pureDeletion)) {
     if (changedFiles > policy.pr.max_changed_files) {
       diagnostics.push(

@@ -301,41 +301,55 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
   test("enforces atomic PR diff budgets, pure-deletion exemption, rename accounting, and binary guards", async () => {
     const tmp = await mkdtemp(join(tmpdir(), "foundry-pr-gate-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: tmp });
+    const nine = Array.from({ length: 9 }, (_, i) => `f${i}.cpp`);
     try {
       await writeFile(
         join(tmp, "policy.toml"),
-        "schema = 1\nsymlinks = {}\n[pr]\nmax_changed_files = 2\nmax_added_lines = 5\n",
+        "schema = 1\nsymlinks = {}\n[pr]\nmax_added_lines = 5\n",
       );
       await mkdir(join(tmp, "src"), { recursive: true });
-      await writeFile(join(tmp, "src/core.cpp"), "int a() { return 1; }\nint b() { return 2; }\n");
-      for (const n of ["a.cpp", "b.cpp", "c.cpp"]) await writeFile(join(tmp, "src", n), "int d;\n");
-      git("init", "-q", "-b", "main");
-      git("config", "user.name", "T");
-      git("config", "user.email", "t@e.com");
-      git("add", "-A");
-      git("commit", "-qm", "init");
+      for (const n of nine) await writeFile(join(tmp, "src", n), "int x = 1;\n");
+      for (const n of nine) await writeFile(join(tmp, "src", `r_${n}`), "int y = 2;\n");
+      for (const a of [
+        ["init", "-q", "-b", "main"],
+        ["config", "user.name", "T"],
+        ["config", "user.email", "t@e.com"],
+        ["add", "-A"],
+        ["commit", "-qm", "init"],
+      ])
+        git(...a);
 
-      // 1. Pure mechanical deletion across 3 files (> max_changed_files=2) is exempt.
-      for (const n of ["a.cpp", "b.cpp", "c.cpp"]) await rm(join(tmp, "src", n));
+      // 1. Nine true file deletions (> default max_changed_files=8) pass pure-deletion exemption.
+      for (const n of nine) await rm(join(tmp, "src", n));
       let rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
-      assert.equal(rep.ok && rep.prDiff?.pureDeletion && rep.prDiff.changedFiles === 3, true);
+      assert.equal(rep.ok && rep.prDiff?.pureDeletion && rep.prDiff.changedFiles === 9, true);
       git("add", "-A");
-      git("commit", "-qm", "chore: delete dead files");
+      git("commit", "-qm", "chore: delete nine dead files");
 
-      // 2. Pure rename (`git mv`) adds 0 net lines and counts as 1 changed file.
-      git("mv", "src/core.cpp", "src/engine.cpp");
-      git("commit", "-qm", "refactor: rename core to engine");
+      // 2. Nine unchanged renames are NOT pure deletions and must fail the 8-file limit.
+      for (const n of nine) git("mv", `src/r_${n}`, `src/m_${n}`);
+      git("commit", "-qm", "refactor: rename nine files");
       rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD~1", headRef: "HEAD" });
-      assert.equal(
-        rep.ok && rep.prDiff?.changedFiles === 1 && rep.prDiff.netAddedLines === 0,
-        true,
-      );
+      assert.equal(!rep.ok && rep.prDiff?.pureDeletion === false, true);
+      assert.ok(rep.diagnostics.some((d) => d.includes("modifies 9 files")));
 
-      // 3. Binary addition cannot smuggle past pure-deletion exemption; untracked line budget enforced.
-      await writeFile(join(tmp, "src/blob.bin"), Buffer.from([0, 1, 2, 3]));
-      await writeFile(join(tmp, "src/extra.cpp"), "1\n2\n3\n4\n5\n6\n");
+      // 3. Nine empty-file additions are NOT pure deletions and must fail the 8-file limit.
+      for (const n of nine) await writeFile(join(tmp, "src", `empty_${n}`), "");
       rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
       assert.equal(!rep.ok && rep.prDiff?.pureDeletion === false, true);
+      for (const n of nine) await rm(join(tmp, "src", `empty_${n}`));
+
+      // 4. Single binary-only addition under budget fails `[pr-binary]`; in-budget text passes; over-budget text fails `[pr-size]`.
+      await writeFile(join(tmp, "src/blob.bin"), Buffer.from([0, 1, 2, 3]));
+      rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
+      assert.equal(!rep.ok && rep.diagnostics.some((d) => d.includes("[pr-binary]")), true);
+      await rm(join(tmp, "src/blob.bin"));
+
+      await writeFile(join(tmp, "src/ok.cpp"), "int a;\nint b;\n");
+      assert.equal((await checkRepositoryGovernance(tmp, { baseRef: "HEAD" })).ok, true);
+
+      await writeFile(join(tmp, "src/extra.cpp"), "1\n2\n3\n4\n");
+      rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
       assert.ok(
         rep.diagnostics.some((d) => d.includes("[pr-size]") && d.includes("adds 6 net lines")),
       );
