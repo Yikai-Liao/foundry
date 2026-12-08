@@ -118,7 +118,8 @@ function inspectTarget(root: string, headSha: string | null, relPath: string) {
       if (!m) return { exists: false, binary: false };
       const blob = () =>
         execFileSync("git", ["cat-file", "blob", `${headSha}:${relPath}`], { cwd: root });
-      return { exists: true, binary: !m.startsWith("120000 ") && blob().includes(0) };
+      const isBlob = !m.startsWith("120000 ") && !m.startsWith("160000 ");
+      return { exists: true, binary: isBlob && blob().includes(0) };
     }
     const st = lstatSync(join(root, relPath));
     return { exists: true, binary: st.isFile() && readFileSync(join(root, relPath)).includes(0) };

@@ -302,20 +302,17 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
     assert.throws(() => policySchema.parse({ schema: 1, pr: { max_changed_files: 0 } }));
     assert.throws(() => policySchema.parse({ schema: 1, pr: { unknown_key: true } }));
     const tmp = await mkdtemp(join(tmpdir(), "foundry-pr-gate-"));
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: tmp });
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: tmp, encoding: "utf8" });
+    const w = (p: string, s: string | Buffer) => writeFile(join(tmp, p), s);
     const nine = Array.from({ length: 9 }, (_, i) => `f${i}.cpp`);
     try {
-      await writeFile(
-        join(tmp, "policy.toml"),
-        "schema = 1\nsymlinks = {}\n[pr]\nmax_added_lines = 5\n",
-      );
+      await w("policy.toml", "schema = 1\nsymlinks = {}\n[pr]\nmax_added_lines = 5\n");
       await mkdir(join(tmp, "src"), { recursive: true });
-      for (const n of nine) await writeFile(join(tmp, "src", n), "int x = 1;\n");
-      for (const n of nine) await writeFile(join(tmp, "src", `r_${n}`), "int y = 2;\n");
-      const cmds =
-        "init -q -b main|config user.name T|config user.email t@e|add -A|commit -qm init";
-      for (const c of cmds.split("|")) git(...c.split(" "));
-
+      for (const n of nine) await w(`src/${n}`, "int x = 1;\n");
+      for (const n of nine) await w(`src/r_${n}`, "int y = 2;\n");
+      const initCmds =
+        "init -q -b main|config user.name T|config user.email t@e|add -A|commit -qm i";
+      for (const c of initCmds.split("|")) git(...c.split(" "));
       for (const n of nine) await rm(join(tmp, "src", n));
       let rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
       assert.equal(rep.ok && rep.prDiff?.pureDeletion && rep.prDiff.changedFiles === 9, true);
@@ -324,17 +321,15 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
       for (const n of nine) git("mv", `src/r_${n}`, `src/m_${n}`);
       git("commit", "-qm", "refactor: rename nine files");
       rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD~1", headRef: "HEAD" });
-      assert.equal(!rep.ok && rep.prDiff?.pureDeletion === false, true);
-      assert.ok(rep.diagnostics.some((d) => d.includes("modifies 9 files")));
-      for (const n of nine) await writeFile(join(tmp, "src", `empty_${n}`), "");
+      assert.ok(!rep.ok && rep.diagnostics.some((d) => d.includes("modifies 9 files")));
+      for (const n of nine) await w(`src/empty_${n}`, "");
       rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
       assert.equal(!rep.ok && rep.prDiff?.pureDeletion === false, true);
       for (const n of nine) await rm(join(tmp, "src", `empty_${n}`));
-
-      await writeFile(join(tmp, ".gitattributes"), "*.lock diff\n");
+      await w(".gitattributes", "*.lock diff\n");
       git("add", ".gitattributes");
-      git("commit", "-qm", "chore: force text diff on lockfiles");
-      await writeFile(join(tmp, "artifact.lock"), Buffer.from([0, 1, 2, 3]));
+      git("commit", "-qm", "chore: force text diff");
+      await w("artifact.lock", Buffer.from([0, 1, 2, 3]));
       git("add", "artifact.lock");
       git("commit", "-qm", "chore: add binary lockfile");
       rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD~1", headRef: "HEAD" });
@@ -343,16 +338,21 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
       );
       git("rm", "-q", "artifact.lock");
       git("commit", "-qm", "chore: remove binary lockfile");
-      assert.equal(
-        (await checkRepositoryGovernance(tmp, { baseRef: "HEAD~1", headRef: "HEAD" })).ok,
-        true,
-      );
-      await writeFile(join(tmp, "bun.lock"), "a\nb\nc\nd\ne\nf\ng\n");
-      await writeFile(join(tmp, "src/ok.cpp"), "int a;\nint b;\n");
+      const rDel = await checkRepositoryGovernance(tmp, { baseRef: "HEAD~1", headRef: "HEAD" });
+      assert.equal(rDel.ok, true);
+      await w("bun.lock", "a\nb\nc\nd\ne\nf\ng\n");
+      await w("src/ok.cpp", "int a;\nint b;\n");
       assert.equal((await checkRepositoryGovernance(tmp, { baseRef: "HEAD" })).ok, true);
-      await writeFile(join(tmp, "src/extra.cpp"), "1\n2\n3\n4\n");
+      await w("src/extra.cpp", "1\n2\n3\n4\n");
       rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
       assert.ok(rep.diagnostics.some((d) => d.includes("[pr-size]") && d.includes("6 net lines")));
+      const [s1, s2] = [git("rev-parse", "HEAD~1").trim(), git("rev-parse", "HEAD").trim()];
+      for (const n of nine) git("update-index", "--add", "--cacheinfo", `160000,${s1},sub_${n}`);
+      git("commit", "-qm", "chore: add nine submodules");
+      for (const n of nine) git("update-index", "--cacheinfo", `160000,${s2},sub_${n}`);
+      git("commit", "-qm", "chore: bump nine submodules");
+      rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD~1", headRef: "HEAD" });
+      assert.ok(!rep.ok && rep.diagnostics.some((d) => d.includes("modifies 9 files")));
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
