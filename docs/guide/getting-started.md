@@ -58,6 +58,8 @@ max_changed_files = 8
 max_added_lines = 280
 exempt_pure_deletion = true
 exclude = ["*.lock", "bun.lock", "Cargo.lock", "uv.lock"]
+[decisions]
+dir = "docs/decisions"
 ```
 
-When `foundry check --base <ref>` runs, `[pr]` enforces `max_changed_files` and `max_added_lines` (net added lines across non-excluded paths), rejects added or modified binary blobs (`[pr-binary]`), and exempts pure deletions only when every non-excluded changed path was deleted (`exempt_pure_deletion = true`).
+When `foundry check --base <ref>` runs, `[pr]` enforces `max_changed_files` and `max_added_lines` (net added lines across non-excluded paths), rejects added or modified binary blobs (`[pr-binary]`), and exempts pure deletions only when every non-excluded changed path was deleted (`exempt_pure_deletion = true`). Markdown files under `[decisions].dir` (default `docs/decisions`, excluding unprefixed `README.md`) use `+++` TOML frontmatter (`id`, `title`, `status = "proposed" | "accepted" | "superseded"`, optional `kind = "decision" | "forbid"`, `anchors`, `retires`, `supersedes`) to verify live AST code/region anchors (`path#symbol`) and reject lingering retired files or symbols; `foundry check --base <ref>` also reports touched active anchors in `hitDecisions`.
