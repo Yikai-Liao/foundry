@@ -11,6 +11,7 @@
     ".": "./src/index.ts",
     "./cli": "./src/cli.ts",
     "./benchkit": "./src/benchkit/index.ts",
+    "./dockit": "./src/dockit/index.ts",
     "./govkit": "./src/govkit/index.ts",
     "./plot": "./src/benchkit/plot/index.ts"
   },
