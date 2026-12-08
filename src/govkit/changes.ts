@@ -108,35 +108,36 @@ export interface PrDiffSummary {
   pureDeletion: boolean;
 }
 
-function targetExists(repoRoot: string, headSha: string | null, relPath: string): boolean {
+function inspectTarget(root: string, headSha: string | null, relPath: string) {
   try {
-    if (headSha)
-      execFileSync("git", ["cat-file", "-e", `${headSha}:${relPath}`], {
-        cwd: repoRoot,
-        stdio: "ignore",
-      });
-    else lstatSync(join(repoRoot, relPath));
-    return true;
+    if (headSha) {
+      const m = execFileSync("git", ["ls-tree", headSha, "--", relPath], {
+        cwd: root,
+        encoding: "utf8",
+      }).trim();
+      if (!m) return { exists: false, binary: false };
+      const blob = () =>
+        execFileSync("git", ["cat-file", "blob", `${headSha}:${relPath}`], { cwd: root });
+      return { exists: true, binary: !m.startsWith("120000 ") && blob().includes(0) };
+    }
+    const st = lstatSync(join(root, relPath));
+    return { exists: true, binary: st.isFile() && readFileSync(join(root, relPath)).includes(0) };
   } catch {
-    return false;
+    return { exists: false, binary: false };
   }
 }
 
 /** Enforce atomic PR file-count and net-added-line budgets against `baseRef`, exempting pure deletions. */
-export function checkPrDiffBudget(
-  repoRoot: string,
-  baseRef: string,
-  policy: Policy,
-  headRef?: string,
-) {
-  const baseSha = verifyGitCommit(repoRoot, baseRef, false)!;
-  const headSha = headRef ? verifyGitCommit(repoRoot, headRef, false)! : null;
-  const anchor = headSha ?? verifyGitCommit(repoRoot, "HEAD", true);
+export function checkPrDiffBudget(root: string, baseRef: string, policy: Policy, headRef?: string) {
+  const gitStr = (...a: string[]) => execFileSync("git", a, { cwd: root, encoding: "utf8" });
+  const baseSha = verifyGitCommit(root, baseRef, false)!;
+  const headSha = headRef ? verifyGitCommit(root, headRef, false)! : null;
+  const anchor = headSha ?? verifyGitCommit(root, "HEAD", true);
   let diffBase = baseSha;
   if (anchor) {
     try {
       diffBase = execFileSync("git", ["merge-base", baseSha, anchor], {
-        cwd: repoRoot,
+        cwd: root,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
       }).trim();
@@ -145,23 +146,25 @@ export function checkPrDiffBudget(
     }
   }
 
-  const diffArgs = ["diff", "--numstat", "-z", "-M", diffBase, ...(headSha ? [headSha] : [])];
-  const tokens = execFileSync("git", diffArgs, { cwd: repoRoot, encoding: "utf8" }).split("\0");
-  const seen = new Set<string>();
-  const touched = new Set<string>();
-  const binaryPaths: string[] = [];
-  let changedFiles = 0;
-  let survivingFiles = 0;
-  let addedLines = 0;
-  let removedLines = 0;
+  const tokens = gitStr(
+    "diff",
+    "--numstat",
+    "-z",
+    "-M",
+    diffBase,
+    ...(headSha ? [headSha] : []),
+  ).split("\0");
+  const [seen, touched, binaryPaths] = [new Set<string>(), new Set<string>(), [] as string[]];
+  let [changedFiles, survivingFiles, addedLines, removedLines] = [0, 0, 0, 0];
 
   for (let i = 0; i < tokens.length && tokens[i] !== ""; ) {
     const entry = tokens[i]!;
-    const t1 = entry.indexOf("\t");
-    const t2 = entry.indexOf("\t", t1 + 1);
-    const addStr = entry.slice(0, t1);
-    const delStr = entry.slice(t1 + 1, t2);
-    const inlinePath = entry.slice(t2 + 1);
+    const [t1, t2] = [entry.indexOf("\t"), entry.indexOf("\t", entry.indexOf("\t") + 1)];
+    const [addStr, delStr, inlinePath] = [
+      entry.slice(0, t1),
+      entry.slice(t1 + 1, t2),
+      entry.slice(t2 + 1),
+    ];
     const oldPath = inlinePath ? undefined : tokens[i + 1];
     const relPath = inlinePath || tokens[i + 2] || oldPath || "";
     i += inlinePath ? 1 : 3;
@@ -169,8 +172,9 @@ export function checkPrDiffBudget(
     seen.add(relPath);
     if (oldPath) touched.add(oldPath);
     touched.add(relPath);
-    const exists = Boolean(oldPath) || targetExists(repoRoot, headSha, relPath);
-    const isBin = addStr === "-" || delStr === "-";
+    const target = inspectTarget(root, headSha, relPath);
+    const exists = Boolean(oldPath) || target.exists;
+    const isBin = target.binary || addStr === "-" || delStr === "-";
     if (isBin && exists) binaryPaths.push(relPath);
     if (matchesAnyGlob(relPath, policy.pr.exclude)) continue;
     changedFiles += 1;
@@ -182,35 +186,30 @@ export function checkPrDiffBudget(
   }
 
   if (!headSha) {
-    const untracked = execFileSync("git", ["ls-files", "-z", "--others", "--exclude-standard"], {
-      cwd: repoRoot,
-      encoding: "utf8",
-    })
+    for (const relPath of gitStr("ls-files", "-z", "--others", "--exclude-standard")
       .split("\0")
-      .filter(Boolean);
-    for (const relPath of untracked) {
+      .filter(Boolean)) {
       if (seen.has(relPath)) continue;
       let st: ReturnType<typeof lstatSync> | null = null;
       try {
-        st = lstatSync(join(repoRoot, relPath));
+        st = lstatSync(join(root, relPath));
       } catch {
         st = null;
       }
       if (!st || (!st.isFile() && !st.isSymbolicLink())) continue;
       seen.add(relPath);
       touched.add(relPath);
-      const buf = st.isFile() ? readFileSync(join(repoRoot, relPath)) : null;
+      const buf = st.isFile() ? readFileSync(join(root, relPath)) : null;
       const isBin = Boolean(buf?.includes(0));
       if (isBin) binaryPaths.push(relPath);
       if (matchesAnyGlob(relPath, policy.pr.exclude)) continue;
       changedFiles += 1;
       survivingFiles += 1;
-      if (buf && !isBin && buf.length > 0) {
+      if (buf && !isBin && buf.length > 0)
         addedLines += buf
           .toString("utf8")
           .replace(/\r?\n$/, "")
           .split("\n").length;
-      }
     }
   }
 
