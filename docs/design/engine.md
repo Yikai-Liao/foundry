@@ -13,6 +13,7 @@ Foundry comprises four isolated TypeScript subsystems under `src/` plus four zer
 | `src/benchkit/report.ts` & `plot/` | Offline `summary.json`, `report.md`, and pure SVG rendering (`comparison.svg`, `preview.svg`) | `generateBundleReport` |
 | `src/benchkit/history.ts` & `github.ts` | Longitudinal `benchmark-data` JSONL archiving, Check Runs, and PR sticky comments | `publishToHistoryDir`, `publishContinuousPr`, `readGitHubStatus` |
 | `src/dockit/surfaces.ts` | Polyglot Tree-sitter public API symbol extraction (`C++`, `Rust`, `Go`, `Python`, `TS`), path glob filtering, and signature diffing | `extractPublicSymbols`, `collectPublicSymbols`, `diffPublicSymbols` |
+| `src/dockit/topology.ts` | Polyglot AST internal module dependency graph (`#include`, `use`, `import`), production SLOC per module, and git-revision API/topology diffing | `extractModuleGraph`, `buildSurfaceSnapshot`, `diffSurfaceSnapshots`, `analyzeRepositorySurface` |
 | `src/govkit/{ast,imports,check,loc}.ts` | Tree-sitter AST comment/test erasure, statement splitting, boundary checks, SPDX, pins, and per-language SLOC | `checkRepositoryGovernance`, `computeCoreCodeDelta` |
 | `src/bootstrap/{scaffold,templates}.ts` | Day-0 polyglot repository generation for `cpp`, `rust`, `go`, and `py-cpp` | `scaffoldRepository` |
 | `sdk/{cpp,rust,go,python}` | Single-file worker protocol implementations with strict JSON parsing and black-box barriers | `Kernel` interface and `Registry` |
