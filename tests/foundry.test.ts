@@ -299,6 +299,8 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
   });
 
   test("enforces atomic PR diff budgets, pure-deletion exemption, rename accounting, and binary guards", async () => {
+    assert.throws(() => policySchema.parse({ schema: 1, pr: { max_changed_files: 0 } }));
+    assert.throws(() => policySchema.parse({ schema: 1, pr: { unknown_key: true } }));
     const tmp = await mkdtemp(join(tmpdir(), "foundry-pr-gate-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: tmp });
     const nine = Array.from({ length: 9 }, (_, i) => `f${i}.cpp`);
@@ -310,14 +312,9 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
       await mkdir(join(tmp, "src"), { recursive: true });
       for (const n of nine) await writeFile(join(tmp, "src", n), "int x = 1;\n");
       for (const n of nine) await writeFile(join(tmp, "src", `r_${n}`), "int y = 2;\n");
-      for (const a of [
-        ["init", "-q", "-b", "main"],
-        ["config", "user.name", "T"],
-        ["config", "user.email", "t@e.com"],
-        ["add", "-A"],
-        ["commit", "-qm", "init"],
-      ])
-        git(...a);
+      const cmds =
+        "init -q -b main|config user.name T|config user.email t@e|add -A|commit -qm init";
+      for (const c of cmds.split("|")) git(...c.split(" "));
 
       for (const n of nine) await rm(join(tmp, "src", n));
       let rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
