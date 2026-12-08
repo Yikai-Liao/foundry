@@ -297,6 +297,52 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
       await rm(rustTmp, { recursive: true, force: true });
     }
   });
+
+  test("enforces atomic PR diff budgets, pure-deletion exemption, rename accounting, and binary guards", async () => {
+    const tmp = await mkdtemp(join(tmpdir(), "foundry-pr-gate-"));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: tmp });
+    try {
+      await writeFile(
+        join(tmp, "policy.toml"),
+        "schema = 1\nsymlinks = {}\n[pr]\nmax_changed_files = 2\nmax_added_lines = 5\n",
+      );
+      await mkdir(join(tmp, "src"), { recursive: true });
+      await writeFile(join(tmp, "src/core.cpp"), "int a() { return 1; }\nint b() { return 2; }\n");
+      for (const n of ["a.cpp", "b.cpp", "c.cpp"]) await writeFile(join(tmp, "src", n), "int d;\n");
+      git("init", "-q", "-b", "main");
+      git("config", "user.name", "T");
+      git("config", "user.email", "t@e.com");
+      git("add", "-A");
+      git("commit", "-qm", "init");
+
+      // 1. Pure mechanical deletion across 3 files (> max_changed_files=2) is exempt.
+      for (const n of ["a.cpp", "b.cpp", "c.cpp"]) await rm(join(tmp, "src", n));
+      let rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
+      assert.equal(rep.ok && rep.prDiff?.pureDeletion && rep.prDiff.changedFiles === 3, true);
+      git("add", "-A");
+      git("commit", "-qm", "chore: delete dead files");
+
+      // 2. Pure rename (`git mv`) adds 0 net lines and counts as 1 changed file.
+      git("mv", "src/core.cpp", "src/engine.cpp");
+      git("commit", "-qm", "refactor: rename core to engine");
+      rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD~1", headRef: "HEAD" });
+      assert.equal(
+        rep.ok && rep.prDiff?.changedFiles === 1 && rep.prDiff.netAddedLines === 0,
+        true,
+      );
+
+      // 3. Binary addition cannot smuggle past pure-deletion exemption; untracked line budget enforced.
+      await writeFile(join(tmp, "src/blob.bin"), Buffer.from([0, 1, 2, 3]));
+      await writeFile(join(tmp, "src/extra.cpp"), "1\n2\n3\n4\n5\n6\n");
+      rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
+      assert.equal(!rep.ok && rep.prDiff?.pureDeletion === false, true);
+      assert.ok(
+        rep.diagnostics.some((d) => d.includes("[pr-size]") && d.includes("adds 6 net lines")),
+      );
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("End-to-end C++20 pipeline, single-shard discovery & tamper rejection", () => {

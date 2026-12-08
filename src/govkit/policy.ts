@@ -33,6 +33,13 @@ export const maxLocRuleSchema = z.strictObject({
   reason: nonempty,
 });
 
+export const prRuleSchema = z.strictObject({
+  max_changed_files: z.number().int().positive().default(8),
+  max_added_lines: z.number().int().positive().default(280),
+  exempt_pure_deletion: z.boolean().default(true),
+  exclude: z.array(nonempty).default(["*.lock", "bun.lock", "Cargo.lock", "uv.lock"]),
+});
+
 export const languageCodeScopeSchema = z.strictObject({
   core: z.array(nonempty).min(1),
   exclude: z.array(nonempty).default([]),
@@ -82,6 +89,7 @@ export const policySchema = z.strictObject({
   boundaries: z.array(boundaryRuleSchema).default([]),
   directory_allowlists: z.array(directoryAllowlistSchema).default([]),
   max_loc: z.array(maxLocRuleSchema).default([]),
+  pr: prRuleSchema.prefault({}),
 });
 
 export type Policy = z.infer<typeof policySchema>;
