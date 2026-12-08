@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, win32 } from "node:path";
 import { describe, test } from "node:test";
 import {
   buildWorkerExecutable,
@@ -36,7 +36,9 @@ import {
   checkRepositoryGovernance,
   checkTypeScriptCycles,
   computeCoreCodeDelta,
+  decisionRecordSchema,
   extractProductionLines,
+  isInsideRepoRoot,
   policySchema,
 } from "../src/govkit/index.ts";
 
@@ -355,6 +357,70 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
       assert.ok(!rep.ok && rep.diagnostics.some((d) => d.includes("modifies 9 files")));
     } finally {
       await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("verifies polyglot AST decision anchors, schema rejections, symlinks, and retires gates", async () => {
+    assert.throws(() => policySchema.parse({ schema: 1, decisions: { dir: "" } }));
+    assert.throws(() => decisionRecordSchema.parse({ id: "X", title: "T", status: "accepted" }));
+    assert.equal(
+      !isInsideRepoRoot("C:\\a", "D:\\b", win32) && isInsideRepoRoot("C:\\a", "C:\\a", win32),
+      true,
+    );
+    const tmp = await mkdtemp(join(tmpdir(), "fd-"));
+    const ext = await mkdtemp(join(tmpdir(), "fx-"));
+    const w = (p: string, s: string) => writeFile(join(tmp, p), s);
+    const langs: [string, string, string, string][] = [
+      ["src/a.cpp", "fc", "// #region h\nint fc(){return A::O;}", '// #region h\n// fc\n"fc";'],
+      ["src/a.rs", "fr", "pub fn fr() {}", '// fr\nconst S: &str = "fr";'],
+      ["src/a.go", "Fg", "package p\nfunc Fg() {}", 'package p\n// Fg\nconst s = "Fg"'],
+      ["src/a.py", "fp", "def fp():\n  pass", '# fp\nS = "fp"'],
+      ["src/a.ts", "ft", "export const ft = 1;", '// ft\nexport const s = "ft";'],
+    ];
+    try {
+      for (const d of ["src", "docs/decisions"]) await mkdir(join(tmp, d), { recursive: true });
+      await w("policy.toml", "schema = 1\nsymlinks = {}\n");
+      await w("docs/n.md", "fc mentioned in prose\n");
+      for (const [f, , code] of langs) await w(f, code);
+      await w("docs/decisions/01.md", '+++\nid="old"\ntitle="O"\nstatus="superseded"\n+++\n');
+      const anch = langs.map(([f, s]) => `"${f}#${s}"`).concat('"src/a.cpp#h"', '"src/*.hpp"');
+      const h2 = 'id="no-old"\ntitle="R"\nstatus="accepted"\nkind="forbid"\nsupersedes="old"';
+      const m2 = `+++\n${h2}\nanchors=[${anch}]\nretires=["src/d.c","src/a.cpp#A::O"]\n+++\n`;
+      await w("docs/decisions/02.md", m2);
+      const cmds = "init -q -b main|config user.name T|config user.email t@e|add -A|commit -qm i";
+      for (const c of cmds.split("|")) execFileSync("git", c.split(" "), { cwd: tmp });
+      await symlink("loop", join(tmp, "src/loop"));
+      const b1 =
+        'status="bogus"|status="accepted"\nextra=1|status="accepted"\nretires=["src/loop/sub/d.c"]';
+      const b2 =
+        'status="accepted"\nanchors=["docs/n.md#fc"]|status="accepted"\nretires=["src/a.cpp\\u0000"]';
+      for (const b of `${b1}|${b2}`.split("|")) {
+        await w("docs/decisions/bad.md", `+++\nid="b"\ntitle="B"\n${b}\n+++\n`);
+        const rB = await checkRepositoryGovernance(tmp);
+        assert.ok(!rB.ok && rB.diagnostics.some((d) => d.includes("bad.md:1:1 [decision-schema]")));
+      }
+      for (const p of ["docs/decisions/bad.md", "src/loop"]) await rm(join(tmp, p));
+      await writeFile(join(ext, "e.hpp"), "int ext;\n");
+      await symlink(join(ext, "e.hpp"), join(tmp, "src/ext.hpp"));
+      let rep = await checkRepositoryGovernance(tmp);
+      assert.ok(rep.diagnostics.some((d) => d.includes('No file matches "src/*.hpp"')));
+      assert.ok(rep.diagnostics.some((d) => d.includes('[decision-retires] Retired "A::O"')));
+      await unlink(join(tmp, "src/ext.hpp"));
+      await w("src/ok.hpp", "int ok;\n");
+      await writeFile(join(ext, "e.md"), '+++\nid="e"\ntitle="E"\nstatus="accepted"\n+++\n');
+      await symlink(join(ext, "e.md"), join(tmp, "docs/decisions/03.md"));
+      rep = await checkRepositoryGovernance(tmp);
+      assert.ok(!rep.ok && rep.diagnostics.some((d) => d.includes("03.md:1:1 [decision-schema]")));
+      await unlink(join(tmp, "docs/decisions/03.md"));
+      await w("src/a.cpp", "// #region h\n// Retired A::O.\nint fc() { return 2; }\n");
+      rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
+      assert.equal(rep.ok && rep.hitDecisions?.[0]?.id === "no-old", true);
+      for (const [f, , , commentAndStr] of langs) await w(f, commentAndStr);
+      rep = await checkRepositoryGovernance(tmp);
+      for (const [, sym] of langs)
+        assert.ok(rep.diagnostics.some((d) => d.includes(`[decision-anchor] Missing "${sym}"`)));
+    } finally {
+      for (const d of [tmp, ext]) await rm(d, { recursive: true, force: true });
     }
   });
 });

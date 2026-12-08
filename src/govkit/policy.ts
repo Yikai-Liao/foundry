@@ -40,6 +40,10 @@ export const prRuleSchema = z.strictObject({
   exclude: z.array(nonempty).default(["*.lock", "bun.lock", "Cargo.lock", "uv.lock"]),
 });
 
+export const decisionsRuleSchema = z.strictObject({
+  dir: nonempty.default("docs/decisions"),
+});
+
 export const languageCodeScopeSchema = z.strictObject({
   core: z.array(nonempty).min(1),
   exclude: z.array(nonempty).default([]),
@@ -90,6 +94,7 @@ export const policySchema = z.strictObject({
   directory_allowlists: z.array(directoryAllowlistSchema).default([]),
   max_loc: z.array(maxLocRuleSchema).default([]),
   pr: prRuleSchema.prefault({}),
+  decisions: decisionsRuleSchema.prefault({}),
 });
 
 export type Policy = z.infer<typeof policySchema>;

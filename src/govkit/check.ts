@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import type { SgNode } from "@ast-grep/napi";
 import { detectAstLang, findCommentNodes, isCommentKind, parseSourceAst } from "./ast.ts";
 import { checkPrDiffBudget, type PrDiffSummary } from "./changes.ts";
+import { checkDecisionRecords, type DecisionRecord, matchDecisionsForPaths } from "./decisions.ts";
 import { checkBoundariesForFile, checkTypeScriptCycles, syntaxNoComments } from "./imports.ts";
 import { loadPolicy, matchesAnyGlob, type Policy } from "./policy.ts";
 
@@ -269,6 +270,7 @@ export interface GovernanceReport {
   checkedFiles: number;
   diagnostics: string[];
   prDiff?: PrDiffSummary;
+  hitDecisions?: { id: string; kind: "decision" | "forbid"; title: string; file: string }[];
 }
 
 export async function checkRepositoryGovernance(
@@ -287,17 +289,21 @@ export async function checkRepositoryGovernance(
     ),
   ].sort();
 
+  const decisionResult = await checkDecisionRecords(repoRoot, policy, paths);
   const diagnostics: string[] = [
     ...(await checkSymlinks(repoRoot, policy.symlinks)),
     ...(await checkDirectoryAllowlists(repoRoot, policy)),
     ...(await checkToolchainPins(repoRoot, paths, policy)),
+    ...decisionResult.diagnostics,
   ];
 
   let prDiff: PrDiffSummary | undefined;
+  let hitRecords: DecisionRecord[] | undefined;
   if (options?.baseRef) {
     const budget = checkPrDiffBudget(repoRoot, options.baseRef, policy, options.headRef);
     prDiff = budget.summary;
     diagnostics.push(...budget.diagnostics);
+    hitRecords = matchDecisionsForPaths(decisionResult.records, budget.changedPaths);
   }
 
   const tsSources = new Map<string, string>();
@@ -331,10 +337,12 @@ export async function checkRepositoryGovernance(
   );
   diagnostics.push(...checkTypeScriptCycles(tsSources));
   const sorted = [...new Set(diagnostics)].sort();
+  const hitDecisions = hitRecords?.map(({ id, kind, title, file }) => ({ id, kind, title, file }));
   return {
     ok: sorted.length === 0,
     checkedFiles,
     diagnostics: sorted,
     ...(prDiff ? { prDiff } : {}),
+    ...(hitDecisions ? { hitDecisions } : {}),
   };
 }
