@@ -12,9 +12,13 @@ bun run --silent tools compare commit HEAD --pairs 15
 # Compare against 3rd-party reference baselines in shuffled A/A-controlled blocks
 bun run --silent tools compare peers --blocks 3
 
-# Inspect Core Engine Production SLOC delta
+# Inspect Core Engine Production SLOC delta and atomic PR diff budget
 bun run --silent tools code HEAD --text
+bun run --silent tools check --base origin/main
+bun run --silent tools check --base origin/main --head HEAD
 ```
+
+`foundry check --base <ref>` compares the working tree (including untracked files) against `<ref>`, enforcing `[pr]` file-count, net-added-line, and binary-rejection rules; adding `--head <ref>` evaluates an explicit commit range instead of the working tree.
 
 ## Reusable GitHub Actions
 
