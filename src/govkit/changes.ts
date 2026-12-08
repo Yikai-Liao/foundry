@@ -169,13 +169,13 @@ export function checkPrDiffBudget(
     seen.add(relPath);
     if (oldPath) touched.add(oldPath);
     touched.add(relPath);
+    const exists = Boolean(oldPath) || targetExists(repoRoot, headSha, relPath);
+    const isBin = addStr === "-" || delStr === "-";
+    if (isBin && exists) binaryPaths.push(relPath);
     if (matchesAnyGlob(relPath, policy.pr.exclude)) continue;
     changedFiles += 1;
-    const exists = Boolean(oldPath) || targetExists(repoRoot, headSha, relPath);
     if (exists) survivingFiles += 1;
-    if (addStr === "-" || delStr === "-") {
-      if (exists) binaryPaths.push(relPath);
-    } else {
+    if (!isBin) {
       addedLines += Number(addStr);
       removedLines += Number(delStr);
     }
@@ -199,18 +199,17 @@ export function checkPrDiffBudget(
       if (!st || (!st.isFile() && !st.isSymbolicLink())) continue;
       seen.add(relPath);
       touched.add(relPath);
+      const buf = st.isFile() ? readFileSync(join(repoRoot, relPath)) : null;
+      const isBin = Boolean(buf?.includes(0));
+      if (isBin) binaryPaths.push(relPath);
       if (matchesAnyGlob(relPath, policy.pr.exclude)) continue;
       changedFiles += 1;
       survivingFiles += 1;
-      if (st.isFile()) {
-        const buf = readFileSync(join(repoRoot, relPath));
-        if (buf.includes(0)) binaryPaths.push(relPath);
-        else if (buf.length > 0) {
-          addedLines += buf
-            .toString("utf8")
-            .replace(/\r?\n$/, "")
-            .split("\n").length;
-        }
+      if (buf && !isBin && buf.length > 0) {
+        addedLines += buf
+          .toString("utf8")
+          .replace(/\r?\n$/, "")
+          .split("\n").length;
       }
     }
   }

@@ -336,11 +336,15 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
       assert.equal(!rep.ok && rep.prDiff?.pureDeletion === false, true);
       for (const n of nine) await rm(join(tmp, "src", `empty_${n}`));
 
-      await writeFile(join(tmp, "src/blob.bin"), Buffer.from([0, 1, 2, 3]));
+      await writeFile(join(tmp, "artifact.lock"), Buffer.from([0, 1, 2, 3]));
       rep = await checkRepositoryGovernance(tmp, { baseRef: "HEAD" });
-      assert.equal(!rep.ok && rep.diagnostics.some((d) => d.includes("[pr-binary]")), true);
-      await rm(join(tmp, "src/blob.bin"));
+      assert.equal(
+        !rep.ok && rep.diagnostics.some((d) => d.includes("artifact.lock:1:1 [pr-binary]")),
+        true,
+      );
+      await rm(join(tmp, "artifact.lock"));
 
+      await writeFile(join(tmp, "bun.lock"), "a\nb\nc\nd\ne\nf\ng\n");
       await writeFile(join(tmp, "src/ok.cpp"), "int a;\nint b;\n");
       assert.equal((await checkRepositoryGovernance(tmp, { baseRef: "HEAD" })).ok, true);
 
