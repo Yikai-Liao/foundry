@@ -23,10 +23,11 @@ include = [
 bun_package_manager = true
 
 [code]
-core = ["src/benchkit/**/*.ts", "src/govkit/**/*.ts", "src/bootstrap/scaffold.ts"]
+core = ["src/benchkit/**/*.ts", "src/dockit/**/*.ts", "src/govkit/**/*.ts", "src/bootstrap/scaffold.ts"]
 
 [code.subsystems]
 benchkit = ["src/benchkit/**/*.ts"]
+dockit = ["src/dockit/**/*.ts"]
 govkit = ["src/govkit/**/*.ts"]
 bootstrap = ["src/bootstrap/scaffold.ts"]
 
@@ -41,8 +42,14 @@ reason = "Plot modules must stay pure data-in/SVG-out for both CLI and browser r
 name = "govkit-isolation"
 files = ["src/govkit/**/*.ts"]
 allow_relative_prefix = "src/govkit/"
-forbid_imports = ["@yikai/foundry/benchkit", "benchkit", "bootstrap"]
-reason = "govkit must stay independent of benchkit and bootstrap."
+forbid_imports = ["@yikai/foundry/benchkit", "@yikai/foundry/dockit", "benchkit", "bootstrap", "dockit"]
+reason = "govkit must stay independent of benchkit, dockit, and bootstrap."
+
+[[boundaries]]
+name = "dockit-isolation"
+files = ["src/dockit/**/*.ts"]
+forbid_imports = ["bootstrap"]
+reason = "dockit inspects AST surfaces and benchkit reports without depending on bootstrap templates."
 
 [[max_loc]]
 name = "concise-modules"
