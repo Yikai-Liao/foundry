@@ -363,8 +363,10 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
   test("verifies polyglot AST decision anchors, schema rejections, symlinks, and retires gates", async () => {
     assert.throws(() => policySchema.parse({ schema: 1, decisions: { dir: "" } }));
     assert.throws(() => decisionRecordSchema.parse({ id: "X", title: "T", status: "accepted" }));
-    assert.equal(isInsideRepoRoot("C:\\a", "D:\\b", win32), false);
-    assert.equal(isInsideRepoRoot("C:\\a", "C:\\a", win32), true);
+    assert.equal(
+      !isInsideRepoRoot("C:\\a", "D:\\b", win32) && isInsideRepoRoot("C:\\a", "C:\\a", win32),
+      true,
+    );
     const tmp = await mkdtemp(join(tmpdir(), "fd-"));
     const ext = await mkdtemp(join(tmpdir(), "fx-"));
     const w = (p: string, s: string) => writeFile(join(tmp, p), s);
@@ -387,7 +389,9 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
       await w("docs/decisions/02.md", m2);
       const cmds = "init -q -b main|config user.name T|config user.email t@e|add -A|commit -qm i";
       for (const c of cmds.split("|")) execFileSync("git", c.split(" "), { cwd: tmp });
-      const b1 = 'status="bogus"|status="accepted"\nextra=1';
+      await symlink("loop", join(tmp, "src/loop"));
+      const b1 =
+        'status="bogus"|status="accepted"\nextra=1|status="accepted"\nretires=["src/loop/sub/d.c"]';
       const b2 =
         'status="accepted"\nanchors=["docs/n.md#fc"]|status="accepted"\nretires=["src/a.cpp\\u0000"]';
       for (const b of `${b1}|${b2}`.split("|")) {
@@ -395,7 +399,7 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
         const rB = await checkRepositoryGovernance(tmp);
         assert.ok(!rB.ok && rB.diagnostics.some((d) => d.includes("bad.md:1:1 [decision-schema]")));
       }
-      await rm(join(tmp, "docs/decisions/bad.md"));
+      for (const p of ["docs/decisions/bad.md", "src/loop"]) await rm(join(tmp, p));
       await writeFile(join(ext, "e.hpp"), "int ext;\n");
       await symlink(join(ext, "e.hpp"), join(tmp, "src/ext.hpp"));
       let rep = await checkRepositoryGovernance(tmp);

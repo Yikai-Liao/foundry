@@ -22,19 +22,16 @@ export const decisionRecordSchema = z.strictObject({
 });
 export type DecisionRecord = z.infer<typeof decisionRecordSchema> & { file: string; body: string };
 type FileSymbols = { code: Set<string>; seq: string[]; regions: Set<string> };
-
 const FRONTMATTER_RE = /^\+\+\+\r?\n([\s\S]*?)\r?\n\+\+\+(?:\r?\n([\s\S]*))?$/;
-const tryReal = (p: string) => realpath(p).catch(() => null);
-const statSafe = (p: string) =>
-  lstat(p).catch((e: NodeJS.ErrnoException) =>
-    e?.code === "ENOENT" || e?.code === "ENOTDIR" ? undefined : null,
-  );
+const onFsErr = (e: NodeJS.ErrnoException) =>
+  e?.code === "ENOENT" || e?.code === "ENOTDIR" ? undefined : null;
+const tryReal = (p: string) => realpath(p).catch(onFsErr);
+const statSafe = (p: string) => lstat(p).catch(onFsErr);
 type Pm = Pick<typeof path, "relative" | "isAbsolute" | "sep">;
 export const isInsideRepoRoot = (r0: string, r1: string, pm: Pm = path) => {
   const rel = pm.relative(r0, r1);
   return rel === "" || (!rel.startsWith(`..${pm.sep}`) && rel !== ".." && !pm.isAbsolute(rel));
 };
-
 async function readSafe(repoRoot: string, rootReal: string, rel: string) {
   const abs = join(repoRoot, rel);
   const st = await statSafe(abs);
@@ -105,7 +102,6 @@ export async function checkDecisionRecords(repoRoot: string, policy: Policy, all
   const diagnostics: string[] = [];
   const err = (f: string, tag: string, m: string) => diagnostics.push(`${f}:1:1 [${tag}] ${m}`);
   const byId = new Map<string, DecisionRecord>();
-
   for (const file of allPaths.filter((p) => p === dir || p.startsWith(`${dir}/`))) {
     if (!file.endsWith(".md")) {
       if ((await lstat(join(repoRoot, file)).catch(() => null))?.isSymbolicLink())
@@ -171,8 +167,8 @@ export async function checkDecisionRecords(repoRoot: string, policy: Policy, all
       else if (rec.status === "accepted") {
         const abs = join(repoRoot, t.path);
         const parentReal = await tryReal(dirname(abs));
-        const st = parentReal ? await statSafe(abs) : undefined;
-        if (parentReal !== null && !isInsideRepoRoot(rootReal, parentReal))
+        const st = parentReal ? await statSafe(abs) : parentReal;
+        if (parentReal && !isInsideRepoRoot(rootReal, parentReal))
           err(rec.file, "decision-schema", `Symlink escape in "${t.path}"`);
         else if (st === null) err(rec.file, "decision-schema", `Unreadable target "${t.path}"`);
         else if (st !== undefined) {
