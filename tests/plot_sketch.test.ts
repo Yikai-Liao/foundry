@@ -25,7 +25,7 @@ describe("benchkit Loci sketch plot theme & deterministic SVG contracts", () => 
       Number(m[1]),
       Number(m[2]),
     ]);
-    const ok = pts.every(([x, y]) => x! >= 98 && x! <= 182 && y! >= 48 && y! <= 70);
+    const ok = pts.every(([x, y]) => x! >= 100 && x! <= 180 && y! >= 50 && y! <= 68);
     assert.ok(pts.length >= 12 && ok);
   });
 

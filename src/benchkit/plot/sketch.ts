@@ -57,5 +57,11 @@ export function sketchHachurePath(x: number, y: number, w: number, h: number, d:
     const [xa, xb] = [Math.max(ix, c - (iy + ih)), Math.min(ix + iw, c - iy)];
     if (xb - xa > 1.2) out.push(sketchStroke(xa, c - xa, xb, c - xb, g, 0.65));
   }
-  return out.join(" ");
+  const cl = (v: number, lo: number, hi: number) => f(Math.min(hi, Math.max(lo, v)));
+  return out
+    .join(" ")
+    .replace(
+      /(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g,
+      (_, sx, sy) => `${cl(Number(sx), x, x + w)} ${cl(Number(sy), y, y + h)}`,
+    );
 }
