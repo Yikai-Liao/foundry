@@ -16,6 +16,9 @@ on:
       python-version:
         type: string
         default: ""
+      lane:
+        type: string
+        default: ""
       apt-packages:
         type: string
         default: ""
@@ -41,13 +44,46 @@ jobs:
       kind: ${{ steps.prep.outputs.kind }}
       project: ${{ steps.prep.outputs.project }}
       matrix: ${{ steps.prep.outputs.matrix }}
-      prepared_artifact: ${{ steps.prep.outputs.prepared_artifact }}
+      lane_id: ${{ steps.lane.outputs.id }}
+      prep_id: ${{ steps.lane.outputs.prep_id }}
+      prepared_artifact: ${{ steps.lane.outputs.prepared_artifact }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Derive deterministic lane and preparation artifact keys
+        id: lane
+        env:
+          IN_LANE: ${{ inputs.lane }}
+          IN_LANG: ${{ inputs.language }}
+          IN_PLAN: ${{ inputs.plan }}
+          IN_PY: ${{ inputs.python-version }}
+        run: |
+          python3 - << 'PY' >> "$GITHUB_OUTPUT"
+          import os, re
+          raw = os.environ.get("IN_LANE", "").strip()
+          if not raw:
+              parts = []
+              for val in (
+                  os.environ.get("IN_LANG", "").strip(),
+                  os.environ.get("IN_PLAN", "").strip() if os.environ.get("IN_PLAN", "").strip() not in ("", "continuous") else "",
+                  os.environ.get("IN_PY", "").strip(),
+              ):
+                  if val and val not in parts:
+                      parts.append(val)
+              raw = "-".join(parts)
+          slug = re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", raw)
+          slug = re.sub(r"[^A-Za-z0-9._-]+", "-", slug)
+          prefix = f"{slug}-" if slug else ""
+          rid = os.environ.get("GITHUB_RUN_ID", "0")
+          att = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+          print(f"id={slug}")
+          print(f"cache_key={slug or 'default'}")
+          print(f"prep_id={prefix}prep-{rid}-{att}-")
+          print(f"prepared_artifact={prefix}prepared-revisions-{rid}-{att}")
+          PY
       - name: Install native packages
         if: inputs.apt-packages != ''
         env:
@@ -83,7 +119,7 @@ jobs:
         with:
           variant: ccache
           max-size: 1G
-          key: bench-ccache-${{ inputs.runner }}-${{ steps.cpu.outputs.id }}-${{ inputs.language || 'default' }}-${{ github.repository }}
+          key: bench-ccache-${{ inputs.runner }}-${{ steps.cpu.outputs.id }}-${{ steps.lane.outputs.cache_key }}-${{ github.repository }}
           update-package-index: ${{ runner.os == 'Linux' && inputs.apt-packages == '' }}
       - name: Detect uv Python project
         id: pyproj
@@ -113,6 +149,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BENCH_LANG: ${{ inputs.language }}
           BENCH_PLAN: ${{ inputs.plan }}
+          FOUNDRY_PYTHON_VERSION: ${{ inputs.python-version }}
           CC: clang
           CXX: clang++
           CCACHE_DIR: ${{ runner.temp }}/ccache
@@ -128,8 +165,6 @@ jobs:
             "$runner_work"/*) export CCACHE_BASEDIR="$runner_work" ;;
             *) export CCACHE_BASEDIR="$GITHUB_WORKSPACE" ;;
           esac
-          prefix="${BENCH_LANG:+${BENCH_LANG}-}"
-          echo "prepared_artifact=${prefix}prepared-revisions-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
           baseline=$(git merge-base "$BASE_SHA" HEAD)
           lang_arg=()
           if [ -n "$BENCH_LANG" ]; then lang_arg=(--lang "$BENCH_LANG"); fi
@@ -155,9 +190,9 @@ jobs:
             tar -cf bench/results/prepared/bin.tar -C bench/results/prepared bin && rm -rf bench/results/prepared/bin
           fi
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.lane.outputs.prepared_artifact != ''
         with:
-          name: ${{ steps.prep.outputs.prepared_artifact }}
+          name: ${{ steps.lane.outputs.prepared_artifact }}
           path: bench/results/prepared/
           retention-days: 7
 
@@ -168,8 +203,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-    outputs:
-      shard_pattern: ${{ steps.meta.outputs.shard_pattern }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -178,15 +211,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Record shard artifact pattern for current measure attempt
-        id: meta
-        env:
-          BENCH_LANG: ${{ inputs.language }}
-          SHARD_ART: ${{ matrix.artifact }}
-        run: |
-          prefix="${BENCH_LANG:+${BENCH_LANG}-}"
-          echo "shard_name=${prefix}${SHARD_ART}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
-          echo "shard_pattern=${prefix}paired-shard-*-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - name: Install runtime native packages
         if: inputs.apt-packages != ''
         env:
@@ -229,6 +253,7 @@ jobs:
       - name: Run lockstep paired shard
         env:
           SHARD: ${{ matrix.shard }}
+          FOUNDRY_PYTHON_VERSION: ${{ inputs.python-version }}
         run: |
           chmod +x bench/results/prepared/bin/baseline/worker bench/results/prepared/bin/current/worker
           foundry continuous measure bench/results/prepared --shard "$SHARD" --require-aslr-off --out "bench/results/${{ matrix.artifact }}"
@@ -237,14 +262,24 @@ jobs:
         run: |
           mkdir -p "bench/results/${{ matrix.artifact }}"
           [ ! -f "bench/results/${{ matrix.artifact }}.log" ] || cp "bench/results/${{ matrix.artifact }}.log" "bench/results/${{ matrix.artifact }}/measurement.log"
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - name: Upload completed shard RunBundle
+        if: success()
+        uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.meta.outputs.shard_name }}
+          name: ${{ needs.prepare.outputs.prep_id }}${{ matrix.artifact }}-attempt-${{ github.run_attempt }}
           path: |
             bench/results/${{ matrix.artifact }}/
             !bench/results/${{ matrix.artifact }}/bin/**
           retention-days: 14
+      - name: Upload failed shard diagnostic log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.prepare.outputs.prep_id }}${{ matrix.artifact }}-failed-log-${{ github.run_attempt }}
+          path: |
+            bench/results/${{ matrix.artifact }}/measurement.log
+          retention-days: 7
+          if-no-files-found: ignore
 
   report:
     needs: [prepare, measure]
@@ -268,7 +303,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.prepare.outputs.kind == 'ready' && needs.measure.result == 'success'
         with:
-          pattern: ${{ needs.measure.outputs.shard_pattern }}
+          pattern: ${{ needs.prepare.outputs.prep_id }}paired-shard-*-attempt-*
           path: ${{ runner.temp }}/shards
       - name: Publish Check Run, SVGs & PR report
         env:
@@ -277,7 +312,11 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           PREP_KIND: ${{ needs.prepare.outputs.kind }}
           PROJECT_ID: ${{ needs.prepare.outputs.project }}
+          LANE_ID: ${{ needs.prepare.outputs.lane_id }}
+          PREP_ID: ${{ needs.prepare.outputs.prep_id }}
           MEASURE_RES: ${{ needs.measure.result }}
+          FOUNDRY_BENCH_LANE: ${{ needs.prepare.outputs.lane_id }}
+          FOUNDRY_SHARD_PREFIX: ${{ needs.prepare.outputs.prep_id }}
         run: |
           set -euo pipefail
           if [ "$PREP_KIND" = "no-baseline" ]; then
@@ -303,7 +342,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}pr-benchmark-report-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.prepare.outputs.lane_id != '' && format('{0}-', needs.prepare.outputs.lane_id) || '' }}pr-benchmark-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/merged-report/
           retention-days: 14
           if-no-files-found: ignore

@@ -7,6 +7,26 @@ export type OctokitClient = ReturnType<typeof getOctokit>;
 
 export const REPORT_MARKER = "foundry-bench-report";
 
+export function qualifyProjectLane(
+  project: string,
+  lane?: string,
+): { displayProject: string; storageProject: string } {
+  const trimmed = lane?.trim() || "";
+  if (!trimmed || trimmed === project) {
+    return { displayProject: project, storageProject: project };
+  }
+  const safeLane = trimmed
+    .replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "")
+    .replace(/[^A-Za-z0-9._-]+/g, "-");
+  if (!safeLane || safeLane === project) {
+    return { displayProject: project, storageProject: project };
+  }
+  return {
+    displayProject: `${project}/${safeLane}`,
+    storageProject: `${project}--${safeLane}`,
+  };
+}
+
 export function reportMarker(project: string, sha: string): string {
   return `<!-- ${REPORT_MARKER} project=${project} sha=${sha} -->`;
 }
@@ -113,7 +133,7 @@ export async function publishPrComment(params: {
   ).filter(
     (c) =>
       c.user?.login === "github-actions[bot]" &&
-      Boolean(c.body?.includes(`<!-- ${REPORT_MARKER} project=${params.project} `)),
+      Boolean(c.body?.includes(`<!-- ${REPORT_MARKER} project=${params.project} sha=`)),
   );
 
   const tag = reportMarker(params.project, params.sha);
