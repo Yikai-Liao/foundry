@@ -6,6 +6,7 @@ import { lstat, readdir, readFile, readlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SgNode } from "@ast-grep/napi";
 import { detectAstLang, findCommentNodes, isCommentKind, parseSourceAst } from "./ast.ts";
+import { checkPrDiffBudget, type PrDiffSummary } from "./changes.ts";
 import { checkBoundariesForFile, checkTypeScriptCycles, syntaxNoComments } from "./imports.ts";
 import { loadPolicy, matchesAnyGlob, type Policy } from "./policy.ts";
 
@@ -263,11 +264,17 @@ async function checkToolchainPins(
   return out;
 }
 
-export async function checkRepositoryGovernance(repoRoot: string): Promise<{
+export interface GovernanceReport {
   ok: boolean;
   checkedFiles: number;
   diagnostics: string[];
-}> {
+  prDiff?: PrDiffSummary;
+}
+
+export async function checkRepositoryGovernance(
+  repoRoot: string,
+  options?: { baseRef?: string; headRef?: string },
+): Promise<GovernanceReport> {
   const policy = loadPolicy(repoRoot);
   const paths = [
     ...new Set(
@@ -285,6 +292,13 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
     ...(await checkDirectoryAllowlists(repoRoot, policy)),
     ...(await checkToolchainPins(repoRoot, paths, policy)),
   ];
+
+  let prDiff: PrDiffSummary | undefined;
+  if (options?.baseRef) {
+    const budget = checkPrDiffBudget(repoRoot, options.baseRef, policy, options.headRef);
+    prDiff = budget.summary;
+    diagnostics.push(...budget.diagnostics);
+  }
 
   const tsSources = new Map<string, string>();
   let checkedFiles = 0;
@@ -317,5 +331,10 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
   );
   diagnostics.push(...checkTypeScriptCycles(tsSources));
   const sorted = [...new Set(diagnostics)].sort();
-  return { ok: sorted.length === 0, checkedFiles, diagnostics: sorted };
+  return {
+    ok: sorted.length === 0,
+    checkedFiles,
+    diagnostics: sorted,
+    ...(prDiff ? { prDiff } : {}),
+  };
 }

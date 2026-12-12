@@ -52,4 +52,12 @@ core = ["cpp/src/**/*.cpp"]
 
 [code.languages.rust]
 core = ["rust/*/src/**/*.rs"]
+
+[pr]
+max_changed_files = 8
+max_added_lines = 280
+exempt_pure_deletion = true
+exclude = ["*.lock", "bun.lock", "Cargo.lock", "uv.lock"]
 ```
+
+When `foundry check --base <ref>` runs, `[pr]` enforces `max_changed_files` and `max_added_lines` (net added lines across non-excluded paths), rejects added or modified binary blobs (`[pr-binary]`), and exempts pure deletions only when every non-excluded changed path was deleted (`exempt_pure_deletion = true`).
