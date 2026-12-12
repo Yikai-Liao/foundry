@@ -8,6 +8,10 @@ inputs:
   summary:
     description: "Commit summary subject"
     required: true
+  namespace:
+    description: "Optional relative subdirectory inside benchmark-data to isolate multi-ABI or multi-lane histories"
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -16,12 +20,22 @@ runs:
         GH_TOKEN: ${{ github.token }}
         BUNDLE_DIR: ${{ inputs.bundle-dir }}
         SUMMARY: ${{ inputs.summary }}
+        NAMESPACE: ${{ inputs.namespace }}
       run: |
         set -euo pipefail
+        if [ -n "$NAMESPACE" ]; then
+          if ! printf '%s\n' "$NAMESPACE" | grep -Eq '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$' ||
+             printf '%s\n' "/${NAMESPACE}/" | grep -Eq '/(\.\.?|\.git)/'; then
+            echo "Invalid benchmark-data namespace: $NAMESPACE" >&2
+            exit 1
+          fi
+        fi
         gh auth setup-git
-        hist_dir="${RUNNER_TEMP}/benchmark-data-work"
         bundle_abs="$(cd "$BUNDLE_DIR" && pwd)"
-        for attempt in 1 2 3; do
+        work_root="$(mktemp -d "${RUNNER_TEMP}/benchmark-data-work.XXXXXX")"
+        trap 'rm -rf "$work_root"' EXIT
+        hist_dir="${work_root}/repo"
+        for attempt in 1 2 3 4; do
           rm -rf "$hist_dir"
           git init -q "$hist_dir"
           cd "$hist_dir"
@@ -43,7 +57,9 @@ runs:
             exit 1
           fi
 
-          foundry continuous publish-history "$bundle_abs" "$hist_dir"
+          target_dir="${hist_dir}${NAMESPACE:+/${NAMESPACE}}"
+          mkdir -p "$target_dir"
+          foundry continuous publish-history "$bundle_abs" "$target_dir"
           git add -A
           if git diff --cached --quiet; then
             break
@@ -52,5 +68,6 @@ runs:
           if git push origin HEAD:refs/heads/benchmark-data; then
             break
           fi
-          [ "$attempt" != 3 ] || exit 1
+          [ "$attempt" != 4 ] || exit 1
+          sleep "$attempt"
         done

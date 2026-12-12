@@ -10,6 +10,12 @@ on:
       language:
         type: string
         default: ""
+      plan:
+        type: string
+        default: "continuous"
+      python-version:
+        type: string
+        default: ""
       apt-packages:
         type: string
         default: ""
@@ -35,6 +41,7 @@ jobs:
       kind: ${{ steps.prep.outputs.kind }}
       project: ${{ steps.prep.outputs.project }}
       matrix: ${{ steps.prep.outputs.matrix }}
+      prepared_artifact: ${{ steps.prep.outputs.prepared_artifact }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,9 +93,16 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - name: Provision Python via uv from pyproject.toml
+      - name: Provision Python via uv
         if: steps.pyproj.outputs.has_uv == 'true'
-        run: uv python install
+        env:
+          PY_VER: ${{ inputs.python-version }}
+        run: |
+          if [ -n "$PY_VER" ]; then
+            uv python install "$PY_VER"
+          else
+            uv python install
+          fi
       - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
         with:
           foundry-ref: ${{ inputs.foundry-ref }}
@@ -98,6 +112,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BENCH_LANG: ${{ inputs.language }}
+          BENCH_PLAN: ${{ inputs.plan }}
           CC: clang
           CXX: clang++
           CCACHE_DIR: ${{ runner.temp }}/ccache
@@ -113,16 +128,18 @@ jobs:
             "$runner_work"/*) export CCACHE_BASEDIR="$runner_work" ;;
             *) export CCACHE_BASEDIR="$GITHUB_WORKSPACE" ;;
           esac
+          prefix="${BENCH_LANG:+${BENCH_LANG}-}"
+          echo "prepared_artifact=${prefix}prepared-revisions-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
           baseline=$(git merge-base "$BASE_SHA" HEAD)
           lang_arg=()
           if [ -n "$BENCH_LANG" ]; then lang_arg=(--lang "$BENCH_LANG"); fi
-          out=$(foundry continuous prepare "$baseline" ${lang_arg[@]+"${lang_arg[@]}"} --out bench/results/prepared)
-          kind=$(node -e 'console.log(JSON.parse(process.argv[1]).result.kind)' "$out")
-          project=$(node -e 'console.log(JSON.parse(process.argv[1]).result.project)' "$out")
+          out=$(foundry continuous prepare "$baseline" ${lang_arg[@]+"${lang_arg[@]}"} --plan "$BENCH_PLAN" --out bench/results/prepared)
+          kind=$(node -e 'console.log(JSON.parse(process.argv.at(1)).result.kind)' "$out")
+          project=$(node -e 'console.log(JSON.parse(process.argv.at(1)).result.project)' "$out")
           echo "kind=$kind" >> "$GITHUB_OUTPUT"
           echo "project=$project" >> "$GITHUB_OUTPUT"
           if [ "$kind" = "ready" ]; then
-            matrix=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).result.matrix))' "$out")
+            matrix=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv.at(1)).result.matrix))' "$out")
             echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           fi
       - name: Retain preparation log
@@ -140,7 +157,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}prepared-revisions-${{ github.run_attempt }}
+          name: ${{ steps.prep.outputs.prepared_artifact }}
           path: bench/results/prepared/
           retention-days: 7
 
@@ -151,6 +168,8 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+    outputs:
+      shard_pattern: ${{ steps.meta.outputs.shard_pattern }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -159,6 +178,15 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Record shard artifact pattern for current measure attempt
+        id: meta
+        env:
+          BENCH_LANG: ${{ inputs.language }}
+          SHARD_ART: ${{ matrix.artifact }}
+        run: |
+          prefix="${BENCH_LANG:+${BENCH_LANG}-}"
+          echo "shard_name=${prefix}${SHARD_ART}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "shard_pattern=${prefix}paired-shard-*-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - name: Install runtime native packages
         if: inputs.apt-packages != ''
         env:
@@ -174,16 +202,23 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - name: Provision Python via uv from pyproject.toml
+      - name: Provision Python via uv
         if: steps.pyproj.outputs.has_uv == 'true'
-        run: uv python install
+        env:
+          PY_VER: ${{ inputs.python-version }}
+        run: |
+          if [ -n "$PY_VER" ]; then
+            uv python install "$PY_VER"
+          else
+            uv python install
+          fi
       - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
         with:
           foundry-ref: ${{ inputs.foundry-ref }}
           with-bun: "false"
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}prepared-revisions-${{ github.run_attempt }}
+          name: ${{ needs.prepare.outputs.prepared_artifact }}
           path: bench/results/prepared
       - name: Extract prepared binaries
         run: |
@@ -205,7 +240,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}${{ matrix.artifact }}-${{ github.run_attempt }}
+          name: ${{ steps.meta.outputs.shard_name }}
           path: |
             bench/results/${{ matrix.artifact }}/
             !bench/results/${{ matrix.artifact }}/bin/**
@@ -228,12 +263,12 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.prepare.outputs.kind == 'ready'
         with:
-          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}prepared-revisions-${{ github.run_attempt }}
+          name: ${{ needs.prepare.outputs.prepared_artifact }}
           path: ${{ runner.temp }}/prepared
       - uses: actions/download-artifact@v4
         if: needs.prepare.outputs.kind == 'ready' && needs.measure.result == 'success'
         with:
-          pattern: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}paired-shard-*-${{ github.run_attempt }}
+          pattern: ${{ needs.measure.outputs.shard_pattern }}
           path: ${{ runner.temp }}/shards
       - name: Publish Check Run, SVGs & PR report
         env:
@@ -268,7 +303,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}pr-benchmark-report-${{ github.run_attempt }}
+          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}pr-benchmark-report-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/merged-report/
           retention-days: 14
           if-no-files-found: ignore

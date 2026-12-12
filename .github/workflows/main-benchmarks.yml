@@ -10,6 +10,15 @@ on:
       language:
         type: string
         default: ""
+      plan:
+        type: string
+        default: "continuous"
+      python-version:
+        type: string
+        default: ""
+      namespace:
+        type: string
+        default: ""
       apt-packages:
         type: string
         default: ""
@@ -77,9 +86,16 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - name: Provision Python via uv from pyproject.toml
+      - name: Provision Python via uv
         if: steps.pyproj.outputs.has_uv == 'true'
-        run: uv python install
+        env:
+          PY_VER: ${{ inputs.python-version }}
+        run: |
+          if [ -n "$PY_VER" ]; then
+            uv python install "$PY_VER"
+          else
+            uv python install
+          fi
       - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
         with:
           foundry-ref: ${{ inputs.foundry-ref }}
@@ -87,6 +103,7 @@ jobs:
       - name: Measure shuffled A/A-controlled blocks against 3rd-party anchors
         env:
           BENCH_LANG: ${{ inputs.language }}
+          BENCH_PLAN: ${{ inputs.plan }}
           CC: clang
           CXX: clang++
           CCACHE_DIR: ${{ runner.temp }}/ccache
@@ -104,12 +121,13 @@ jobs:
           esac
           lang_arg=()
           if [ -n "$BENCH_LANG" ]; then lang_arg=(--lang "$BENCH_LANG"); fi
-          foundry compare peers ${lang_arg[@]+"${lang_arg[@]}"} --plan continuous --blocks "${{ inputs.blocks }}" --out bench/results/main-peers
+          foundry compare peers ${lang_arg[@]+"${lang_arg[@]}"} --plan "$BENCH_PLAN" --blocks "${{ inputs.blocks }}" --out bench/results/main-peers
       - name: Publish anchor-normalized history & preview SVG to benchmark-data
         uses: Yikai-Liao/foundry/.github/actions/push-benchmark-data@main
         with:
           bundle-dir: bench/results/main-peers
-          summary: main anchor tracking
+          namespace: ${{ inputs.namespace }}
+          summary: ${{ inputs.namespace != '' && format('main {0} anchor tracking', inputs.namespace) || 'main anchor tracking' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
