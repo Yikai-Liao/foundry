@@ -54,22 +54,26 @@ jobs:
           IN_NS: ${{ inputs.namespace }}
         run: |
           python3 - << 'PY' >> "$GITHUB_OUTPUT"
-          import os, re
-          raw = os.environ.get("IN_LANE", "").strip()
-          if not raw:
-              parts = []
-              for val in (
-                  os.environ.get("IN_NS", "").strip(),
-                  os.environ.get("IN_LANG", "").strip(),
-                  os.environ.get("IN_PLAN", "").strip() if os.environ.get("IN_PLAN", "").strip() not in ("", "continuous") else "",
-                  os.environ.get("IN_PY", "").strip(),
-              ):
-                  if val and val not in parts:
-                      parts.append(val)
-              raw = "-".join(parts)
-          slug = re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", raw)
-          slug = re.sub(r"[^A-Za-z0-9._-]+", "-", slug)
+          import hashlib, json, os, re
+          in_lane = os.environ.get("IN_LANE", "").strip()
+          in_ns = os.environ.get("IN_NS", "").strip()
+          in_lang = os.environ.get("IN_LANG", "").strip()
+          raw_plan = os.environ.get("IN_PLAN", "").strip()
+          in_plan = "" if raw_plan in ("", "continuous") else raw_plan
+          in_py = os.environ.get("IN_PY", "").strip()
+          key_tuple = (in_lane, in_ns, in_lang, in_plan, in_py)
+          if not any(key_tuple):
+              slug = ""
+              label = ""
+          else:
+              parts = [v for v in key_tuple if v]
+              label = in_lane or "-".join(parts)
+              readable = re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", label)
+              readable = re.sub(r"[^A-Za-z0-9._-]+", "-", readable)[:40].strip("-")
+              digest = hashlib.sha256(json.dumps(key_tuple).encode("utf-8")).hexdigest()[:8]
+              slug = f"{readable}-{digest}" if readable else digest
           print(f"id={slug}")
+          print(f"label={label}")
           print(f"cache_key={slug or 'default'}")
           print(f"prefix={slug + '-' if slug else ''}")
           PY
@@ -160,7 +164,7 @@ jobs:
         with:
           bundle-dir: bench/results/main-peers
           namespace: ${{ inputs.namespace }}
-          summary: ${{ steps.lane.outputs.id != '' && format('main {0} anchor tracking', steps.lane.outputs.id) || 'main anchor tracking' }}
+          summary: ${{ steps.lane.outputs.label != '' && format('main {0} anchor tracking', steps.lane.outputs.label) || 'main anchor tracking' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -111,7 +111,8 @@ export async function publishToHistoryDir(
   );
   const monthFiles = (await readdir(primaryDir)).filter((f) => f.endsWith(".jsonl")).sort();
 
-  const uarchDir = join(historyDir, uarch);
+  const safeUarch = uarch === "lanes" ? "uarch-lanes" : uarch;
+  const uarchDir = join(historyDir, safeUarch);
   await writeFile(
     join(uarchDir, "index.json"),
     `${JSON.stringify(
