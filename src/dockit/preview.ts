@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Chinese mobile-first Loci hand-drawn sketchnote HTML & 360px stratified SVG topology renderer.
+// Chinese mobile-first Loci hand-drawn sketchnote HTML preview page builder.
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
@@ -13,7 +13,16 @@ import {
   previewBriefSchema,
   translateBoundaryReason,
 } from "./brief.ts";
+import {
+  escXml as esc,
+  layoutTopologyNodes,
+  renderHourglassSvg,
+  renderStratifiedBriefSvg,
+  renderTopologySketchSvg,
+} from "./sketch.ts";
 import * as T from "./topology.ts";
+
+export { layoutTopologyNodes, renderTopologySketchSvg };
 
 const [O, C] = ["\x3c", "\x3e"];
 const ne = z.string().min(1);
@@ -31,173 +40,34 @@ export type BenchEmbed = Pick<
   "verdict" | "measured" | "faster" | "slower" | "geomeanSpeedup"
 > & { svg: string };
 
-const esc = (s: string) => s.replace(/[&\x3c\x3e"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const fmtCode = (s: string) =>
   esc(s).replace(/`([^`]+)`/g, (_, code: string) => `${O}code${C}${code}${O}/code${C}`);
 const el = (n: string, a: string, b: string) => `${O}${n}${a ? ` ${a}` : ""}${C}${b}${O}/${n}${C}`;
 const vEl = (n: string, a: string) => `${O}${n} ${a}/${C}`;
-const f2 = (n: number) => Number(n.toFixed(2)).toString();
 const SCRIPT_RE = new RegExp(`${O}\\s*/?\\s*script\\b[^${C}]*${C}`, "gi");
-
-function createRng(seed = 42) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-function bow(x1: number, y1: number, x2: number, y2: number, g: () => number, r = 1) {
-  const len = Math.hypot(x2 - x1, y2 - y1);
-  if (len < 0.5) return `M${f2(x1)} ${f2(y1)} L${f2(x2)} ${f2(y2)}`;
-  const [amp, nx, ny] = [Math.min(1.6, len * 0.035) * r, -(y2 - y1) / len, (x2 - x1) / len];
-  const j = (k = 0.42) => (g() * 2 - 1) * amp * k;
-  const b = j(1.1);
-  const [cx, cy] = [(x1 + x2) * 0.5 + nx * b + j(), (y1 + y2) * 0.5 + ny * b + j()];
-  return `M${f2(x1 + j())} ${f2(y1 + j())} Q${f2(cx)} ${f2(cy)} ${f2(x2 + j())} ${f2(y2 + j())}`;
-}
-function sketchBox(x: number, y: number, w: number, h: number, g: () => number) {
-  const s = (a: number, b: number, c: number, d: number) =>
-    `${bow(a, b, c, d, g)} ${bow(a, b, c, d, g, 0.5)}`;
-  const [r2, b2] = [x + w, y + h];
-  return `${s(x, y, r2, y)} ${s(r2, y, r2, b2)} ${s(r2, b2, x, b2)} ${s(x, b2, x, y)}`;
-}
-function arrowPath(x1: number, y1: number, x2: number, y2: number, g: () => number) {
-  const ang = Math.atan2(y2 - y1, x2 - x1);
-  const p1 = `${f2(x2 - 7.5 * Math.cos(ang - 0.42))} ${f2(y2 - 7.5 * Math.sin(ang - 0.42))}`;
-  const p2 = `${f2(x2 - 7.5 * Math.cos(ang + 0.42))} ${f2(y2 - 7.5 * Math.sin(ang + 0.42))}`;
-  return `${bow(x1, y1, x2, y2, g)} M${p1} L${f2(x2)} ${f2(y2)} L${p2}`;
-}
-
-export function layoutTopologyNodes(mods: readonly T.ModuleNode[], edges: readonly T.ModuleEdge[]) {
-  const rank = new Map(mods.map((m) => [m.id, 0]));
-  for (let i = 0; i < Math.min(mods.length, 8); i++)
-    for (const e of edges)
-      if (rank.has(e.from) && rank.has(e.to) && e.from !== e.to)
-        rank.set(e.to, Math.max(rank.get(e.to)!, Math.min(3, rank.get(e.from)! + 1)));
-  const tiers: T.ModuleNode[][] = [[], [], [], []];
-  for (const m of mods) tiers[rank.get(m.id) ?? 0]!.push(m);
-  const rows: T.ModuleNode[][] = [];
-  for (const t of tiers.filter((c) => c.length > 0))
-    for (let i = 0; i < t.length; i += 2) rows.push(t.slice(i, i + 2));
-  const [W, padX, padY, h, gapX, gapY] = [360, 14, 16, 62, 12, 28];
-  const boxes = rows.flatMap((row, ri) => {
-    const y = padY + ri * (h + gapY);
-    if (row.length === 1) return [{ ...row[0]!, x: padX, y, w: W - padX * 2, h }];
-    const w2 = (W - padX * 2 - gapX) / 2;
-    return row.map((m, ci) => ({ ...m, x: padX + ci * (w2 + gapX), y, w: w2, h }));
-  });
-  const height = Math.max(96, padY * 2 + rows.length * h + Math.max(0, rows.length - 1) * gapY);
-  return { boxes, width: W, height };
-}
-
-export function renderTopologySketchSvg(
-  mods: readonly T.ModuleNode[],
-  edges: readonly T.ModuleEdge[],
-  diff?: Pick<T.SurfaceDiff, "addedEdges" | "removedEdges">,
-  touchedIds?: ReadonlySet<string>,
-): string {
-  if (!mods.length) return el("p", 'class="muted"', "当前仓库未配置 AST 代码子系统，详见下方文件变更账本。");
-  const { boxes, width, height } = layoutTopologyNodes(mods, edges);
-  const [byId, g] = [new Map(boxes.map((b) => [b.id, b])), createRng(42)];
-  const addS = new Set((diff?.addedEdges ?? []).map((e) => `${e.from}\0${e.to}`));
-  const allE = [
-    ...edges.map((e) => ({ ...e, st: addS.has(`${e.from}\0${e.to}`) ? "add" : "keep" })),
-    ...(diff?.removedEdges ?? []).map((e) => ({ ...e, st: "rem" })),
-  ];
-  const eSvg = allE.flatMap((e) => {
-    const [a, b] = [byId.get(e.from), byId.get(e.to)];
-    if (!a || !b) return [];
-    const down = a.y <= b.y;
-    const [x1, y1] = a.y === b.y ? [a.x + a.w, a.y + a.h * 0.5] : [a.x + a.w * 0.5, down ? a.y + a.h : a.y];
-    const [x2, y2] = a.y === b.y ? [b.x, b.y + b.h * 0.5] : [b.x + b.w * 0.5, down ? b.y : b.y + b.h];
-    const col = `var(--dl-pen-${e.st === "add" ? "green" : e.st === "rem" ? "red" : "blue"})`;
-    const dsh = e.st === "rem" ? ' stroke-dasharray="5 4"' : "";
-    return [vEl("path", `d="${arrowPath(x1, y1, x2, y2, g)}" fill="none" stroke="${col}" stroke-width="1.6"${dsh}`)];
-  });
-  const nSvg = boxes.map((b) => {
-    const hit = touchedIds?.has(b.id) ?? false;
-    const bg = hit ? "var(--dl-svg-hit)" : "var(--dl-svg-box)";
-    const stroke = hit ? "var(--dl-pen-green)" : "var(--dl-ink)";
-    const fill = `x="${b.x + 2}" y="${b.y + 2}" width="${b.w - 4}" height="${b.h - 4}" rx="6" fill="${bg}"`;
-    const rim = `d="${sketchBox(b.x, b.y, b.w, b.h, g)}" fill="none" stroke="${stroke}" stroke-width="${hit ? "1.9" : "1.4"}"`;
-    const tag = hit
-      ? el("text", `x="${b.x + b.w - 10}" y="${b.y + 22}" text-anchor="end" class="svg-hit"`, "本次变更")
-      : "";
-    const t1 = el("text", `x="${b.x + 12}" y="${b.y + 24}" class="mono-b"`, esc(b.id));
-    const t2 = el("text", `x="${b.x + 12}" y="${b.y + 45}" class="mono-s"`, `${b.files} 文件 · ${b.loc} 行核心代码`);
-    return vEl("rect", fill) + vEl("path", rim) + t1 + t2 + tag;
-  });
-  return el("svg", `viewBox="0 0 ${width} ${height}" width="100%" role="img"`, eSvg.join("") + nSvg.join(""));
-}
-
-function renderStratifiedBriefSvg(strata: NonNullable<PreviewBrief["strata"]>): string {
-  const [W, g, parts] = [360, createRng(42), [] as string[]];
-  let y = 10;
-  strata.forEach((band, bi) => {
-    const bandTop = y;
-    y += 28;
-    const boxStart = y;
-    for (const m of band.modules) {
-      const [bx, bw, bh] = [20, W - 40, 62];
-      const hit = Boolean(m.touched);
-      const bg = hit ? "var(--dl-svg-hit)" : "var(--dl-svg-box)";
-      const stroke = hit ? "var(--dl-pen-green)" : "var(--dl-ink)";
-      parts.push(vEl("rect", `x="${bx + 2}" y="${y + 2}" width="${bw - 4}" height="${bh - 4}" rx="6" fill="${bg}"`));
-      parts.push(vEl("path", `d="${sketchBox(bx, y, bw, bh, g)}" fill="none" stroke="${stroke}" stroke-width="${hit ? "1.8" : "1.35"}"`));
-      parts.push(el("text", `x="${bx + 11}" y="${y + 22}" class="mono-b"`, esc(m.id)));
-      parts.push(
-        el(
-          "text",
-          `x="${bx + bw - 10}" y="${y + 22}" text-anchor="end" class="${hit ? "svg-hit" : "mono-s"}"`,
-          esc(m.meta),
-        ),
-      );
-      parts.push(el("text", `x="${bx + 11}" y="${y + 44}" class="svg-desc"`, esc(m.desc.slice(0, 25))));
-      y += bh + 9;
-    }
-    const bandH = y - bandTop + 3;
-    parts.unshift(
-      vEl("rect", `x="10" y="${bandTop}" width="${W - 20}" height="${bandH}" rx="9" fill="var(--dl-band)" stroke="var(--dl-band-rim)" stroke-width="1"`),
-      el("text", `x="20" y="${boxStart - 9}" class="svg-band"`, `${esc(band.level)} · ${esc(band.title)}（${esc(band.role)}）`),
-    );
-    y += 8;
-    if (band.barrierBelow) {
-      const ly = y + 8;
-      parts.push(vEl("path", `d="${bow(18, ly, W - 18, ly, g)}" fill="none" stroke="var(--dl-pen-red)" stroke-width="1.6" stroke-dasharray="6 4"`));
-      parts.push(vEl("rect", `x="44" y="${ly - 10}" width="${W - 88}" height="20" rx="10" fill="var(--dl-paper)"`));
-      parts.push(el("text", `x="${W / 2}" y="${ly + 4}" text-anchor="middle" class="svg-wall"`, `隔离红线：${esc(band.barrierBelow.slice(0, 22))}`));
-      y += 24;
-    } else if (bi < strata.length - 1) {
-      parts.push(vEl("path", `d="${arrowPath(W / 2, y - 2, W / 2, y + 16, g)}" fill="none" stroke="var(--dl-pen-blue)" stroke-width="1.7"`));
-      y += 20;
-    }
-  });
-  return el("svg", `viewBox="0 0 ${W} ${y + 8}" width="100%" role="img"`, parts.join(""));
-}
 
 const PIN_SVG = `${O}svg class="pin" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"${C}${O}circle cx="10" cy="9" r="6.5" fill="var(--dl-pen-red)" stroke="var(--dl-ink)" stroke-width="1.3"/${C}${O}circle cx="8" cy="7" r="1.8" fill="#fff" opacity=".65"/${C}${O}/svg${C}`;
 const CIRCLE_SVG = `${O}svg class="ring" viewBox="0 0 120 38" preserveAspectRatio="none" aria-hidden="true"${C}${O}path d="M8 19 C8 6, 112 4, 113 18 C114 32, 12 35, 7 20 C6 11, 108 8, 110 21" fill="none" stroke="var(--dl-pen-red)" stroke-width="1.9"/${C}${O}/svg${C}`;
 
 const LOCI_CSS =
   ":root{--dl-paper:#FCFBF7;--dl-dot:rgba(31,41,55,.13);--dl-ink:#1F2937;--dl-muted:#4B5563;--dl-pen-blue:#2563EB;--dl-pen-red:#DC2626;--dl-pen-green:#15803D;--dl-amber:#B45309;--dl-card:#FFFFFF;--dl-note-y:#FEF9C3;--dl-note-g:#DCFCE7;--dl-note-r:#FFE4E6;--dl-svg-box:#FFFFFF;--dl-svg-hit:#DCFCE7;--dl-band:rgba(37,99,235,.045);--dl-band-rim:rgba(37,99,235,.2);--dl-tape:rgba(250,204,21,.45)}" +
-  "@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--dl-paper:#1F2428;--dl-dot:rgba(231,229,224,.11);--dl-ink:#F3F2EE;--dl-muted:#B8C0CC;--dl-pen-blue:#60A5FA;--dl-pen-red:#F87171;--dl-pen-green:#4ADE80;--dl-amber:#FBBF24;--dl-card:#272D33;--dl-note-y:#2C2A20;--dl-note-g:#1F3127;--dl-note-r:#342225;--dl-svg-box:#272D33;--dl-svg-hit:#1F3529;--dl-band:rgba(96,165,250,.07);--dl-band-rim:rgba(96,165,250,.24);--dl-tape:rgba(255,255,255,.18)}}" +
-  "[data-theme=dark]{--dl-paper:#1F2428;--dl-dot:rgba(231,229,224,.11);--dl-ink:#F3F2EE;--dl-muted:#B8C0CC;--dl-pen-blue:#60A5FA;--dl-pen-red:#F87171;--dl-pen-green:#4ADE80;--dl-amber:#FBBF24;--dl-card:#272D33;--dl-note-y:#2C2A20;--dl-note-g:#1F3127;--dl-note-r:#342225;--dl-svg-box:#272D33;--dl-svg-hit:#1F3529;--dl-band:rgba(96,165,250,.07);--dl-band-rim:rgba(96,165,250,.24);--dl-tape:rgba(255,255,255,.18)}" +
+  "@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--dl-paper:#1F2428;--dl-dot:rgba(231,229,224,.11);--dl-ink:#F3F2EE;--dl-muted:#B8C0CC;--dl-pen-blue:#60A5FA;--dl-pen-red:#F87171;--dl-pen-green:#4ADE80;--dl-amber:#FBBF24;--dl-card:#272D33;--dl-note-y:#2C2A20;--dl-note-g:#1F3127;--dl-note-r:#342225;--dl-svg-box:#272D33;--dl-svg-hit:#1F3529;--dl-band:rgba(96,165,250,.08);--dl-band-rim:rgba(96,165,250,.26);--dl-tape:rgba(255,255,255,.18)}}" +
+  "[data-theme=dark]{--dl-paper:#1F2428;--dl-dot:rgba(231,229,224,.11);--dl-ink:#F3F2EE;--dl-muted:#B8C0CC;--dl-pen-blue:#60A5FA;--dl-pen-red:#F87171;--dl-pen-green:#4ADE80;--dl-amber:#FBBF24;--dl-card:#272D33;--dl-note-y:#2C2A20;--dl-note-g:#1F3127;--dl-note-r:#342225;--dl-svg-box:#272D33;--dl-svg-hit:#1F3529;--dl-band:rgba(96,165,250,.08);--dl-band-rim:rgba(96,165,250,.26);--dl-tape:rgba(255,255,255,.18)}" +
   "*{box-sizing:border-box}body{margin:0;background:var(--dl-paper);background-image:radial-gradient(var(--dl-dot) 1.15px,transparent 1.15px);background-size:20px 20px;color:var(--dl-ink);font:15.5px/1.72 'LXGW WenKai Screen','LXGW WenKai','PingFang SC','Hiragino Sans GB','Noto Serif CJK SC',serif;-webkit-text-size-adjust:100%}" +
-  "main{max-width:540px;margin:0 auto;padding:16px 15px 52px;overflow-x:hidden}h1{font-size:clamp(1.22rem,4.5vw,1.52rem);line-height:1.38;margin:8px 0 14px;overflow-wrap:break-word}h2{font-size:1.08rem;margin:24px 0 10px;line-height:1.35;display:flex;align-items:center;gap:6px}" +
-  "code,.mono,.mono-b,.mono-s{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,monospace;font-variant-numeric:tabular-nums}p code,li code{font-size:.88em;background:rgba(127,127,127,.14);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}" +
+  "main{max-width:540px;margin:0 auto;padding:16px 15px 52px;overflow-x:hidden}h1{font-size:clamp(1.22rem,4.5vw,1.52rem);line-height:1.38;margin:8px 0 14px;overflow-wrap:break-word}h2{font-size:1.08rem;margin:24px 0 10px;line-height:1.35}" +
+  "code,.mono,.mono-b,.mono-s{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,monospace;font-variant-numeric:tabular-nums}p code,li code,div code{font-size:.88em;background:rgba(127,127,127,.14);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}" +
   ".eyebrow{display:flex;justify-content:space-between;align-items:center;gap:10px}.tag{font-size:12.5px;color:var(--dl-pen-blue);border:1.2px solid var(--dl-pen-blue);border-radius:999px;padding:2px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.btn{flex:0 0 auto;white-space:nowrap;border:1.4px solid var(--dl-ink);background:var(--dl-card);color:var(--dl-ink);padding:5px 11px;border-radius:7px;cursor:pointer;font-size:12.5px}" +
   ".tldr{position:relative;background:var(--dl-note-y);border:1.5px solid var(--dl-amber);border-radius:9px;padding:14px 14px 12px;margin:14px 0;box-shadow:0 3px 10px rgba(0,0,0,.12)}.pin{position:absolute;top:-10px;left:14px}.tldr ul{margin:0;padding-left:18px}.tldr li{margin:5px 0}" +
   ".strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 12px;border-top:1.5px dashed var(--dl-muted);border-bottom:1.5px dashed var(--dl-muted);padding:11px 2px;margin:14px 0}.cell-k{font-size:11.5px;color:var(--dl-muted);display:block}.cell-v{font-size:13.5px;font-weight:700}.hero{position:relative;display:inline-block;padding:2px 10px;color:var(--dl-pen-red)}.ring{position:absolute;inset:-3px -4px;width:calc(100% + 8px);height:calc(100% + 6px);pointer-events:none}" +
   ".pair{background:var(--dl-card);border:1.2px solid rgba(127,127,127,.26);border-radius:8px;padding:10px 12px;margin:10px 0}.pair-t{font-weight:700;margin-bottom:6px;font-size:14.5px}.bef{border-left:3px solid var(--dl-pen-red);padding-left:9px;margin:5px 0;color:var(--dl-muted);font-size:14px}.aft{border-left:3px solid var(--dl-pen-green);padding-left:9px;margin:6px 0 2px;font-size:14.2px}" +
+  ".walk{background:var(--dl-card);border:1.4px dashed var(--dl-pen-blue);border-radius:9px;padding:11px 13px;margin:12px 0}.walk-in{display:block;margin:6px 0 10px;padding:6px 9px;background:var(--dl-note-y);border-radius:6px;font-size:12.5px;overflow-wrap:anywhere}.w-step{position:relative;padding:4px 0 10px 15px;border-left:2px solid var(--dl-pen-blue);margin-left:5px;font-size:14px}.w-step:last-child{padding-bottom:2px;border-left-color:transparent}.w-step::before{content:'';position:absolute;left:-6px;top:9px;width:10px;height:10px;border-radius:50%;background:var(--dl-pen-blue)}.w-out{display:block;margin-top:3px;font-size:12.2px;color:var(--dl-pen-green);overflow-wrap:anywhere}" +
   ".ok-bar{background:var(--dl-note-g);border:1.4px solid var(--dl-pen-green);border-radius:8px;padding:9px 12px;font-size:14px;margin:8px 0}" +
   ".sig{background:var(--dl-card);border-left:3.5px solid var(--dl-pen-blue);border-radius:5px;padding:7px 10px;margin:7px 0;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}.sig.add{border-color:var(--dl-pen-green)}.sig.rem{border-color:var(--dl-pen-red);text-decoration:line-through}.sig-loc{display:block;font-size:11px;color:var(--dl-muted);margin-top:3px}" +
   ".sticky{position:relative;background:var(--dl-note-y);border:1.3px solid rgba(127,127,127,.35);border-radius:7px;padding:13px 13px 10px;margin:13px 0}.sticky.ret{background:var(--dl-note-r)}.sticky.adp{background:var(--dl-note-g)}.sticky::before{content:'';position:absolute;top:-7px;left:50%;width:54px;height:13px;margin-left:-27px;background:var(--dl-tape);transform:rotate(-1.5deg);border-radius:2px}.st-hd{font-weight:700;padding-right:76px;margin-bottom:4px}.stamp{position:absolute;top:9px;right:10px;transform:rotate(-4deg);border:1.8px solid currentColor;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:700}" +
   ".st-adp{color:var(--dl-pen-green)}.st-ret{color:var(--dl-pen-red)}.st-fbd{color:var(--dl-amber)}.muted{color:var(--dl-muted);font-size:13.5px}" +
   ".f-row{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:5px 0;border-bottom:1px dashed rgba(127,127,127,.22);font-size:12.5px}.f-path{overflow-wrap:anywhere;word-break:break-all}.f-num{flex:0 0 auto;white-space:nowrap}" +
   "details.fold{margin:10px 0;background:var(--dl-card);border:1px dashed var(--dl-muted);border-radius:7px;padding:7px 11px}details.fold summary{cursor:pointer;font-size:13.2px;color:var(--dl-muted)}details.fold ul{margin:8px 0 2px;padding-left:16px;font-size:12px;overflow-wrap:anywhere}" +
-  ".mono-b{font-size:13.5px;font-weight:700;fill:var(--dl-ink)}.mono-s{font-size:11.5px;fill:var(--dl-muted)}.svg-desc{font-size:12.2px;fill:var(--dl-ink)}.svg-band{font-size:11.5px;font-weight:700;fill:var(--dl-pen-blue)}.svg-hit{font-size:11px;font-weight:700;fill:var(--dl-pen-green)}.svg-wall{font-size:11px;font-weight:700;fill:var(--dl-pen-red)}svg{max-width:100%;height:auto;display:block}";
+  ".mono-b{font-size:13px;font-weight:700;fill:var(--dl-ink)}.mono-s{font-size:11.5px;fill:var(--dl-muted)}.svg-desc{font-size:11.5px;fill:var(--dl-ink)}.svg-band{font-size:12px;font-weight:700;fill:var(--dl-pen-blue)}.svg-hit{font-size:11.5px;font-weight:700;fill:var(--dl-pen-green)}.svg-wall{font-size:11.5px;font-weight:700;fill:var(--dl-pen-red)}svg{max-width:100%;height:auto;display:block}";
 
 export function renderLociPreviewHtml(input: {
   title: string;
@@ -273,7 +143,7 @@ export function renderLociPreviewHtml(input: {
             'class="pair"',
             el("div", 'class="pair-t"', fmtCode(m.title)) +
               el("div", 'class="bef"', `${el("strong", "", "旧痛点：")}${fmtCode(m.before)}`) +
-              el("div", 'class="aft"', `${el("strong", "", "新机制：")}${fmtCode(m.after)}`),
+              el("div", 'class="aft"', `${el("strong", "", "新设计：")}${fmtCode(m.after)}`),
           ),
         )
         .join("")
@@ -291,18 +161,39 @@ export function renderLociPreviewHtml(input: {
   const s1 = mechHtml ? sec("一、核心机制演进（旧痛点 → 新设计）", mechHtml) : "";
 
   const touchedSet = new Set(ledger?.touchedModules ?? []);
-  const topoSvg = brief?.strata?.length
-    ? renderStratifiedBriefSvg(brief.strata)
-    : renderTopologySketchSvg(cur.modules, cur.edges, diff, touchedSet);
+  const topoSvg = brief?.hourglass
+    ? renderHourglassSvg(brief.hourglass)
+    : brief?.strata?.length
+      ? renderStratifiedBriefSvg(brief.strata)
+      : renderTopologySketchSvg(cur.modules, cur.edges, diff, touchedSet);
+  const walkHtml = brief?.walkthrough
+    ? el(
+        "div",
+        'class="walk"',
+        el("div", 'class="pair-t"', fmtCode(brief.walkthrough.title)) +
+          el("span", 'class="walk-in mono"', `示例输入：${esc(brief.walkthrough.input)}`) +
+          brief.walkthrough.steps
+            .map((st) =>
+              el(
+                "div",
+                'class="w-step"',
+                `${el("strong", "", fmtCode(st.stage))}：${fmtCode(st.action)}` +
+                  (st.output ? el("span", 'class="w-out mono"', `→ ${esc(st.output)}`) : ""),
+              ),
+            )
+            .join(""),
+      )
+    : "";
   const unmappedNote =
-    !brief?.strata?.length && ledger?.unmappedDirs.length
+    !brief?.hourglass && !brief?.strata?.length && ledger?.unmappedDirs.length
       ? el(
           "p",
           'class="muted"',
           `注：本次还修改了子系统配置外的路径：${ledger.unmappedDirs.map((d) => el("code", "", esc(d))).join("、")}。`,
         )
       : "";
-  const s2 = sec("二、多级原语与模块分层拓扑", topoSvg + unmappedNote);
+  const s2Title = brief?.hourglass ? "二、数据流向沙漏图与真实输入穿行" : "二、模块分层与依赖拓扑图";
+  const s2 = sec(s2Title, topoSvg + walkHtml + unmappedNote);
 
   const cut = (s: string) => esc(s.slice(0, 220));
   const fmtS = (p: string, cls: string, s: T.SurfaceSnapshot["symbols"][number]) =>

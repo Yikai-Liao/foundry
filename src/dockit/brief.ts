@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Structured Chinese architectural brief schema and git merge-base diff ledger.
+// Structured Chinese architectural brief schema (including pinched hourglass & walkthrough) and git merge-base diff ledger.
 
 import { execFileSync } from "node:child_process";
 import { posix } from "node:path";
@@ -24,6 +24,48 @@ export const stratumBandSchema = z.strictObject({
   barrierBelow: ne.optional(),
 });
 
+export const hourglassDiagramSchema = z.strictObject({
+  topTitle: ne,
+  formats: z.array(ne).min(2).max(9),
+  gears: z.strictObject({
+    title: ne,
+    flow: ne,
+  }),
+  topFunnelLabel: ne,
+  bypassLabel: ne.optional(),
+  waist: z.strictObject({
+    title: ne,
+    contract: ne,
+    note: ne,
+  }),
+  bottomFunnelLabel: ne,
+  bottomTitle: ne,
+  targets: z
+    .array(
+      z.strictObject({
+        name: ne,
+        summary: ne,
+      }),
+    )
+    .min(2)
+    .max(6),
+});
+
+export const walkthroughSchema = z.strictObject({
+  title: ne,
+  input: ne,
+  steps: z
+    .array(
+      z.strictObject({
+        stage: ne,
+        action: ne,
+        output: ne.optional(),
+      }),
+    )
+    .min(2)
+    .max(8),
+});
+
 export const mechanismPairSchema = z.strictObject({
   title: ne,
   before: ne,
@@ -44,6 +86,8 @@ export const previewBriefSchema = z.strictObject({
     verification: ne,
   }),
   mechanisms: z.array(mechanismPairSchema).max(8).optional(),
+  hourglass: hourglassDiagramSchema.optional(),
+  walkthrough: walkthroughSchema.optional(),
   strata: z.array(stratumBandSchema).min(1).max(6).optional(),
   decisions: z.array(decisionStampSchema).max(12).optional(),
   boundariesZh: z.record(ne, ne).optional(),
@@ -55,6 +99,8 @@ export const previewBriefSchema = z.strictObject({
     .optional(),
 });
 
+export type HourglassDiagram = z.infer<typeof hourglassDiagramSchema>;
+export type WalkthroughSpec = z.infer<typeof walkthroughSchema>;
 export type PreviewBrief = z.infer<typeof previewBriefSchema>;
 
 export type FileDelta = {
@@ -136,7 +182,15 @@ export function collectGitDiffLedger(
           : { sha: "", subject: line };
       })
     : [];
-  const numRaw = git("diff", "--no-color", "--no-ext-diff", "--numstat", "--find-renames", mb, hSha).trim();
+  const numRaw = git(
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--numstat",
+    "--find-renames",
+    mb,
+    hSha,
+  ).trim();
   const subEntries = Object.entries(subsystems ?? {});
   const touchedSet = new Set<string>();
   const unmappedSet = new Set<string>();

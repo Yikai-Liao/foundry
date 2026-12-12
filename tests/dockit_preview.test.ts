@@ -55,6 +55,43 @@ test("dockit renders Chinese mobile Loci sketch HTML under 60 KB, escapes XSS, a
         tradeoff: "下层保持无策略机制",
         verification: "已验证单测通过",
       },
+      hourglass: {
+        topTitle: "上宽口：15 种外部字节格式 ⇄",
+        formats: ["JSON", "YAML", "Protobuf"],
+        gears: {
+          title: "字节侧内部三级流水线",
+          flow: "formats ↔ core::wire ↔ core::prim",
+        },
+        topFunnelLabel: "15 种格式收束入腰",
+        bypassLabel: "Arrow直连",
+        waist: {
+          title: "唯一细腰 core::model",
+          contract: "ValueSink 写入 ⇄ ValueCursor 读取",
+          note: "17 种标准值事件 · 零编码字节",
+        },
+        bottomFunnelLabel: "同一细腰扇出 4 种落点",
+        bottomTitle: "下宽口：4 种内存与校验落点",
+        targets: [
+          { name: "Validator →", summary: "只读零堆内存判合法终点" },
+          { name: "Document ⇄", summary: "可读写树节点 + XPath" },
+        ],
+      },
+      walkthrough: {
+        title: "一条 JSON 数据的真实穿行轨迹",
+        input: `{"name": "a\\"b", "n": 42}`,
+        steps: [
+          {
+            stage: "1. core::prim 批量找边界",
+            action: `SIMD 一次扫 16~64 字节 ${O}script${C}evil()${O}/script${C}`,
+            output: "命中引号与反斜杠掩码",
+          },
+          {
+            stage: "2. core::model 过细腰",
+            action: "发出标准值事件，与具体字节格式彻底脱钩",
+            output: "MapStart -> Key(name) -> Str(a\"b)",
+          },
+        ],
+      },
     },
   });
   assert.ok(Buffer.byteLength(html, "utf8") < 60_000);
@@ -66,12 +103,18 @@ test("dockit renders Chinese mobile Loci sketch HTML under 60 KB, escapes XSS, a
     "&#60;typename T&#62;",
     "改动主旨：",
     "浅色 / 深色",
+    'width="332"',
+    'width="216"',
+    "Arrow直连",
+    "二、数据流向沙漏图与真实输入穿行",
+    `${O}div class="walk"${C}`,
     `${O}details class="fold"${C}`,
   ])
     assert.ok(html.includes(tok), `missing token: ${tok}`);
   for (const bad of [
     `${O}script${C}alert`,
     `${O}script${C}bad`,
+    `${O}script${C}evil`,
     'onload="evil()"',
     `${O}img onerror`,
     "Public API & Parameter Contracts",
