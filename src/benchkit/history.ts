@@ -35,6 +35,7 @@ export async function publishToHistoryDir(
   const peerCols = summary.peerColumns ?? [];
   const build = manifest.builds.current!;
   const uarch = manifest.host.uarch;
+  const dirUarch = uarch === "_lanes" || uarch === "lanes" ? `uarch-${uarch}` : uarch;
   const commitTime = build.commit_time ?? manifest.created_at;
   const month = commitTime.slice(0, 7);
 
@@ -46,7 +47,7 @@ export async function publishToHistoryDir(
   let primaryRecordId = "";
   for (const [col, rows] of byCol) {
     const implId = col.split("/")[0]!;
-    const implDir = join(historyDir, uarch, implId);
+    const implDir = join(historyDir, dirUarch, implId);
     await mkdir(implDir, { recursive: true });
     const allExisting = await loadAllHistoryRecords(implDir);
     const recordId = `${build.commit.slice(0, 12)}:${col}`;
@@ -105,14 +106,14 @@ export async function publishToHistoryDir(
     }
   }
 
-  const primaryDir = join(historyDir, uarch, manifest.project.primary);
+  const primaryDir = join(historyDir, dirUarch, manifest.project.primary);
   const allPrimaryRuns = (await loadAllHistoryRecords(primaryDir)).sort(
     (a, b) => Date.parse(a.commit_time) - Date.parse(b.commit_time) || a.id.localeCompare(b.id),
   );
   const monthFiles = (await readdir(primaryDir)).filter((f) => f.endsWith(".jsonl")).sort();
 
-  const safeUarch = uarch === "lanes" ? "uarch-lanes" : uarch;
-  const uarchDir = join(historyDir, safeUarch);
+  const uarchDir = join(historyDir, dirUarch);
+  await mkdir(uarchDir, { recursive: true });
   await writeFile(
     join(uarchDir, "index.json"),
     `${JSON.stringify(

@@ -75,7 +75,12 @@ jobs:
               label = ""
           else:
               parts = [v for v in key_tuple if v]
-              label = in_lane or "/".join(parts)
+              if in_lane:
+                  label = f"lane:{in_lane}"
+              else:
+                  auto_parts = [v for v in (in_lang, in_plan, in_py) if v]
+                  auto_digest = hashlib.sha256(json.dumps((in_lang, in_plan, in_py)).encode("utf-8")).hexdigest()[:8]
+                  label = f"auto:{'/'.join(auto_parts)}#{auto_digest}"
               readable = re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", "-".join(parts))
               readable = re.sub(r"[^A-Za-z0-9._-]+", "-", readable)[:40].strip("-")
               digest = hashlib.sha256(json.dumps(key_tuple).encode("utf-8")).hexdigest()[:8]

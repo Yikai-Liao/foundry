@@ -24,17 +24,10 @@ runs:
       run: |
         set -euo pipefail
         if [[ -n "$NAMESPACE" ]]; then
-          if [[ "$NAMESPACE" == *$'\n'* || "$NAMESPACE" == *$'\r'* || ! "$NAMESPACE" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]]; then
+          if [[ "$NAMESPACE" == *$'\n'* || "$NAMESPACE" == *$'\r'* || ! "$NAMESPACE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$ ]]; then
             echo "Invalid benchmark-data namespace: $NAMESPACE" >&2
             exit 1
           fi
-          IFS='/' read -r -a ns_parts <<< "$NAMESPACE"
-          for part in "${ns_parts[@]}"; do
-            if [[ -z "$part" || "$part" == "." || "$part" == ".." || "$part" == ".git" ]]; then
-              echo "Invalid benchmark-data namespace segment: $part" >&2
-              exit 1
-            fi
-          done
         fi
         gh auth setup-git
         bundle_abs="$(cd "$BUNDLE_DIR" && pwd)"
@@ -63,7 +56,7 @@ runs:
             exit 1
           fi
 
-          target_dir="${hist_dir}${NAMESPACE:+/lanes/${NAMESPACE}}"
+          target_dir="${hist_dir}${NAMESPACE:+/_lanes/${NAMESPACE}/_root}"
           mkdir -p "$target_dir"
           foundry continuous publish-history "$bundle_abs" "$target_dir"
           git add -A

@@ -33,7 +33,7 @@ Consumer repositories wire three reusable workflows and one composite publisher 
    - Note: `pr-benchmarks.yml` requires a `pull_request` event payload (`if: github.event_name == 'pull_request'`), does not write to `benchmark-data`, and does not accept a `namespace` input.
 3. `main-benchmarks.yml`: Runs shuffled peer comparisons on `main` pushes and commits `preview.svg` + monthly JSONL records to the orphan `benchmark-data` branch via `push-benchmark-data`.
    - Inputs: `runner` (default `"ubuntu-24.04-arm"`), `language` (default `""`), `plan` (default `"continuous"`), `python-version` (default `""`), `lane` (default `""`), `namespace` (default `""`), `apt-packages` (default `""`), `blocks` (default `9`), `foundry-ref` (default `"main"`).
-   - When `namespace` is nonempty (clean single-line relative path segments, e.g. `"py315"` or `"abi/py315t"`), `push-benchmark-data` writes under `benchmark-data/lanes/<namespace>`, keeping every namespaced destination disjoint from legacy root `<uarch>/preview.svg` outputs while sharing one atomic rebase-retry publisher; an empty `namespace` writes to the root of `benchmark-data`.
+   - When `namespace` is nonempty (`/`-separated segments each starting with an ASCII letter or digit, e.g. `"py315"` or `"abi/py315t"`), `push-benchmark-data` writes under `benchmark-data/_lanes/<namespace>/_root`, keeping every namespaced destination prefix-free with respect to both legacy root `<uarch>/preview.svg` outputs and nested parent/child namespaces while sharing one atomic rebase-retry publisher; an empty `namespace` writes to the root of `benchmark-data`.
 
 ### Configuring separate ABI or language lanes
 
@@ -59,7 +59,6 @@ jobs:
       pull-requests: write
     uses: Yikai-Liao/foundry/.github/workflows/pr-benchmarks.yml@main
     with:
-      language: py315
       plan: continuous
       python-version: "3.15"
       lane: py315
@@ -73,8 +72,7 @@ jobs:
       pull-requests: write
     uses: Yikai-Liao/foundry/.github/workflows/pr-benchmarks.yml@main
     with:
-      language: py315t
-      plan: continuous_315t
+      plan: continuous
       python-version: "3.15t"
       lane: py315t
 
@@ -85,7 +83,6 @@ jobs:
       contents: write
     uses: Yikai-Liao/foundry/.github/workflows/main-benchmarks.yml@main
     with:
-      language: py315
       plan: continuous
       python-version: "3.15"
       namespace: py315
@@ -97,8 +94,9 @@ jobs:
       contents: write
     uses: Yikai-Liao/foundry/.github/workflows/main-benchmarks.yml@main
     with:
-      language: py315t
-      plan: continuous_315t
+      plan: continuous
       python-version: "3.15t"
       namespace: py315t
 ```
+
+The configuration above shares the default scaffolded `bench/catalog.toml` and `bench/plans/continuous.toml` out of the box. If a lane instead passes a custom `language: <dir>` or `plan: <name>`, add the corresponding `bench/<dir>/catalog.toml` and `bench/plans/<name>.toml`, and ensure `policy.toml` either uses a top-level `[code]` scope without `[code.languages.*]` or declares a matching `[code.languages.<dir>]` entry for PR code-delta evaluation.

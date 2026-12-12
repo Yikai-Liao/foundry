@@ -17,14 +17,39 @@ export function qualifyProjectLane(
   if (!trimmed) {
     return { displayProject: project, storageProject: project };
   }
-  const base = trimmed
+  const isAuto = trimmed.startsWith("auto:") && trimmed.length > 5;
+  const raw = isAuto
+    ? trimmed.slice(5)
+    : trimmed.startsWith("lane:") && trimmed.length > 5
+      ? trimmed.slice(5)
+      : trimmed;
+  const kind = isAuto ? "auto" : "explicit";
+  const base = raw
     .replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "")
     .replace(/[^A-Za-z0-9._-]+/g, "-")
-    .slice(0, 48);
-  const digest8 = createHash("sha256").update(trimmed).digest("hex").slice(0, 8);
-  const storageSuffix = !base || base !== trimmed ? `${base ? `${base}-` : ""}${digest8}` : base;
-  const displayLane =
-    /^[^\s<>]+$/.test(trimmed) && !trimmed.includes("--") ? trimmed : storageSuffix;
+    .replace(/--+/g, "-")
+    .slice(0, 40)
+    .replace(/-+$/g, "");
+  const digest8 = createHash("sha256").update(`${kind}:${raw}`).digest("hex").slice(0, 8);
+
+  if (isAuto) {
+    const storageSuffix = `auto--${base ? `${base}-` : ""}${digest8}`;
+    const displayLane =
+      /^[^\s<>]+$/.test(raw) && !raw.includes("--") ? `auto:${raw}` : storageSuffix;
+    return {
+      displayProject: `${project}/${displayLane}`,
+      storageProject: `${project}--${storageSuffix}`,
+    };
+  }
+
+  const cleanStorage = /^[A-Za-z0-9._-]+$/.test(raw) && !raw.includes("--");
+  const storageSuffix = cleanStorage ? raw : `key--${base ? `${base}-` : ""}${digest8}`;
+  const cleanDisplay =
+    /^[^\s<>]+$/.test(raw) &&
+    !raw.includes("--") &&
+    !raw.startsWith("auto:") &&
+    !raw.startsWith("lane:");
+  const displayLane = cleanDisplay ? raw : storageSuffix;
   return {
     displayProject: `${project}/${displayLane}`,
     storageProject: `${project}--${storageSuffix}`,
