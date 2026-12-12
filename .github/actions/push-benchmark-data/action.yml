@@ -63,7 +63,7 @@ runs:
             exit 1
           fi
 
-          target_dir="${hist_dir}${NAMESPACE:+/${NAMESPACE}}"
+          target_dir="${hist_dir}${NAMESPACE:+/lanes/${NAMESPACE}}"
           mkdir -p "$target_dir"
           foundry continuous publish-history "$bundle_abs" "$target_dir"
           git add -A

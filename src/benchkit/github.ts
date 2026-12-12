@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
+import { createHash } from "node:crypto";
+
 import type { getOctokit } from "@actions/github";
 import { command } from "./process.ts";
 
@@ -12,18 +14,20 @@ export function qualifyProjectLane(
   lane?: string,
 ): { displayProject: string; storageProject: string } {
   const trimmed = lane?.trim() || "";
-  if (!trimmed || trimmed === project) {
+  if (!trimmed) {
     return { displayProject: project, storageProject: project };
   }
-  const safeLane = trimmed
+  const base = trimmed
     .replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "")
-    .replace(/[^A-Za-z0-9._-]+/g, "-");
-  if (!safeLane || safeLane === project) {
-    return { displayProject: project, storageProject: project };
-  }
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .slice(0, 48);
+  const digest8 = createHash("sha256").update(trimmed).digest("hex").slice(0, 8);
+  const storageSuffix = !base || base !== trimmed ? `${base ? `${base}-` : ""}${digest8}` : base;
+  const displayLane =
+    /^[^\s<>]+$/.test(trimmed) && !trimmed.includes("--") ? trimmed : storageSuffix;
   return {
-    displayProject: `${project}/${safeLane}`,
-    storageProject: `${project}--${safeLane}`,
+    displayProject: `${project}/${displayLane}`,
+    storageProject: `${project}--${storageSuffix}`,
   };
 }
 
