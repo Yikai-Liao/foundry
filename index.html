@@ -1,1 +1,37 @@
-<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Foundry Loci Previews</title><body style="font-family:system-ui,sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem;background:#FCFBF7;color:#1F2937"><h2>Foundry · Loci Sketchnote Live Previews</h2><ul><li><a href="previews/flexser-pr-13/">flexser · PR #13 (Stratified Primitives &amp; Narrow-Waist BiFlow)</a></li><li><a href="previews/foundry-pr-9/">foundry · PR #9 (Loci Sketchnote &amp; Topology Preview)</a></li></ul></body>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Foundry · Loci 中文架构预览台</title>
+<style>
+  :root{--bg:#FCFBF7;--dot:rgba(31,41,55,.13);--ink:#1F2937;--muted:#4B5563;--card:#FFFFFF;--blue:#2563EB;--green:#15803D}
+  @media(prefers-color-scheme:dark){:root{--bg:#1F2428;--dot:rgba(231,229,224,.11);--ink:#F3F2EE;--muted:#B8C0CC;--card:#272D33;--blue:#60A5FA;--green:#4ADE80}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);background-image:radial-gradient(var(--dot) 1.15px,transparent 1.15px);background-size:20px 20px;color:var(--ink);font:15.5px/1.7 'LXGW WenKai Screen','PingFang SC','Noto Serif CJK SC',serif}
+  main{max-width:520px;margin:0 auto;padding:22px 16px 48px}
+  h1{font-size:1.38rem;margin:0 0 8px}
+  .sub{color:var(--muted);font-size:14px;margin-bottom:18px}
+  a.card{display:block;text-decoration:none;color:inherit;background:var(--card);border:1.4px solid rgba(127,127,127,.3);border-left:4px solid var(--blue);border-radius:9px;padding:13px 14px;margin:12px 0}
+  .t{font-weight:700;font-size:15.5px;margin-bottom:4px}
+  .m{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--green)}
+  .d{font-size:13.8px;color:var(--muted);margin-top:4px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Foundry · Loci 架构评审预览台</h1>
+  <div class="sub">移动端竖屏优先 · 60 秒看清改动主旨、新旧机制取舍、多级原语分层与验证边界</div>
+  <a class="card" href="previews/flexser-pr-13/">
+    <div class="m">flexser · PR #13 · 提案 v6.1</div>
+    <div class="t">四级原语沙漏架构、通用商树 XPath 与单一定义 Wire</div>
+    <div class="d">剥离底层语法泄漏，确立 core::prim → core::model → core::wire → formats/* 四层原语与六条反伪装门禁。</div>
+  </a>
+  <a class="card" href="previews/foundry-pr-9/">
+    <div class="m">foundry · PR #9 · dockit 引擎重构</div>
+    <div class="t">全中文移动端 Loci 手绘架构预览与 merge-base 差异引擎</div>
+    <div class="d">修复按钮挤压、736px 缩图失真与未改动结构体倾倒，锁定 360px 1:1 竖屏分层手绘拓扑。</div>
+  </a>
+</main>
+</body>
+</html>
