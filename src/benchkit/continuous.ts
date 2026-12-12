@@ -4,7 +4,12 @@ import { chmod, cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getOctokit } from "@actions/github";
 import { discoverShardBundles, mergeShardBundles } from "./bundle.ts";
-import { publishBenchmarkImages, publishCheckRun, publishPrComment } from "./github.ts";
+import {
+  publishBenchmarkImages,
+  publishCheckRun,
+  publishPrComment,
+  qualifyProjectLane,
+} from "./github.ts";
 import { diagnostic } from "./process.ts";
 import { generateBundleReport } from "./report.ts";
 import { queryWorkerInventory, runPairedRevisions } from "./runner.ts";
@@ -171,6 +176,8 @@ export async function runContinuousMeasure(params: {
 export async function publishContinuousPr(params: {
   preparedDir?: string;
   shardsDir?: string;
+  shardPrefix?: string;
+  lane?: string;
   noBaseline?: boolean;
   projectFallback?: string;
   outDir: string;
@@ -180,15 +187,18 @@ export async function publishContinuousPr(params: {
 }): Promise<{ verdict: "pass" | "regression" | "neutral"; slower: number }> {
   const token = process.env.GITHUB_TOKEN;
   const repoEnv = process.env.GITHUB_REPOSITORY;
+  const lane = params.lane ?? process.env.FOUNDRY_BENCH_LANE;
+  const shardPrefix = params.shardPrefix ?? process.env.FOUNDRY_SHARD_PREFIX;
 
   if (params.noBaseline) {
     if (params.publish && token && repoEnv && params.sha && params.projectFallback) {
       const [owner, repo] = repoEnv.split("/") as [string, string];
+      const { displayProject } = qualifyProjectLane(params.projectFallback, lane);
       await publishCheckRun({
         octokit: getOctokit(token),
         owner,
         repo,
-        project: params.projectFallback,
+        project: displayProject,
         sha: params.sha,
         conclusion: "neutral",
         title: "No comparable baseline at merge-base",
@@ -205,7 +215,7 @@ export async function publishContinuousPr(params: {
     ? JSON.parse(await readFile(join(params.preparedDir, "prepared.json"), "utf8"))
     : undefined;
 
-  const shardDirs = await discoverShardBundles(params.shardsDir);
+  const shardDirs = await discoverShardBundles(params.shardsDir, shardPrefix);
   await mergeShardBundles(
     shardDirs,
     params.outDir,
@@ -225,13 +235,14 @@ export async function publishContinuousPr(params: {
   if (params.publish && token && repoEnv && params.sha) {
     const [owner, repo] = repoEnv.split("/") as [string, string];
     const octokit = getOctokit(token);
+    const { displayProject, storageProject } = qualifyProjectLane(summary.project.id, lane);
     let chartUrl: string | undefined;
     try {
       const urls = await publishBenchmarkImages({
         octokit,
         owner,
         repo,
-        project: summary.project.id,
+        project: storageProject,
         sha: params.sha,
         prNumber: params.prNumber,
         images: [{ name: "comparison", svg: comparisonSvg }],
@@ -253,7 +264,7 @@ export async function publishContinuousPr(params: {
         owner,
         repo,
         prNumber: params.prNumber,
-        project: summary.project.id,
+        project: displayProject,
         sha: params.sha,
         markdown,
       });
@@ -262,7 +273,7 @@ export async function publishContinuousPr(params: {
       octokit,
       owner,
       repo,
-      project: summary.project.id,
+      project: displayProject,
       sha: params.sha,
       conclusion: summary.verdict === "regression" ? "failure" : "success",
       title:

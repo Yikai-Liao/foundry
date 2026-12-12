@@ -197,6 +197,10 @@ export async function buildWorkerExecutable(
       break;
     }
     case "python": {
+      const requestedPy = process.env.FOUNDRY_PYTHON_VERSION?.trim() || "";
+      if (requestedPy && !/^[A-Za-z0-9._+-]+$/.test(requestedPy)) {
+        throw new Error(`Invalid FOUNDRY_PYTHON_VERSION: "${requestedPy}"`);
+      }
       const bundleDir = join(dirname(destBinaryPath), "bundle");
       await rm(bundleDir, { recursive: true, force: true });
       await mkdir(bundleDir, { recursive: true });
@@ -206,32 +210,42 @@ export async function buildWorkerExecutable(
       }
       const syncArgs = ["sync", "--no-editable", "--no-dev"];
       if (existsSync(join(bundleDir, "uv.lock"))) syncArgs.push("--locked");
-      syncArgs.push(...catalog.build.uv_args);
-      await command("uv", syncArgs, {
-        cwd: bundleDir,
-        env: {
-          UV_PROJECT_ENVIRONMENT: join(bundleDir, ".venv"),
-          FOUNDRY_BUILD_DIR: join(bundleDir, "build"),
-          FOUNDRY_OUT_BIN: destBinaryPath,
-          FOUNDRY_REPO_ROOT: originRepoRoot,
-        },
-      });
+      const rawUvArgs = catalog.build.uv_args;
+      for (let i = 0; i < rawUvArgs.length; i++) {
+        const arg = rawUvArgs[i]!;
+        if (requestedPy && (arg === "--python" || arg === "-p")) {
+          i += 1;
+          continue;
+        }
+        if (requestedPy && (arg.startsWith("--python=") || arg.startsWith("-p="))) {
+          continue;
+        }
+        syncArgs.push(arg);
+      }
+      if (requestedPy) syncArgs.push("--python", requestedPy);
+      const pyBuildEnv: Record<string, string> = {
+        UV_PROJECT_ENVIRONMENT: join(bundleDir, ".venv"),
+        FOUNDRY_BUILD_DIR: join(bundleDir, "build"),
+        FOUNDRY_OUT_BIN: destBinaryPath,
+        FOUNDRY_REPO_ROOT: originRepoRoot,
+        ...(requestedPy ? { UV_PYTHON: requestedPy, UV_NO_PYTHON_DOWNLOADS: "0" } : {}),
+      };
+      await command("uv", syncArgs, { cwd: bundleDir, env: pyBuildEnv });
       if (catalog.build.custom_build_cmd?.length) {
-        await command("uv", ["run", "--no-sync", "--", ...catalog.build.custom_build_cmd], {
-          cwd: bundleDir,
-          env: {
-            UV_PROJECT_ENVIRONMENT: join(bundleDir, ".venv"),
-            FOUNDRY_BUILD_DIR: join(bundleDir, "build"),
-            FOUNDRY_OUT_BIN: destBinaryPath,
-            FOUNDRY_REPO_ROOT: originRepoRoot,
-          },
-        });
+        const runArgs = ["run", "--no-sync"];
+        if (requestedPy) runArgs.push("--python", requestedPy);
+        runArgs.push("--", ...catalog.build.custom_build_cmd);
+        await command("uv", runArgs, { cwd: bundleDir, env: pyBuildEnv });
       }
       const relScript = catalog.build.worker_relpath.replaceAll("\\", "/");
+      const pyArg = requestedPy ? ` --python "${requestedPy}"` : "";
       const wrapper = [
         "#!/usr/bin/env sh",
         'HERE="$(cd "$(dirname "$0")" && pwd)"',
-        `exec uv run --no-sync --project "$HERE/bundle" python "$HERE/bundle/${relScript}" "$@"`,
+        'if [ -x "$HERE/bundle/.venv/bin/python" ]; then',
+        `  exec "$HERE/bundle/.venv/bin/python" "$HERE/bundle/${relScript}" "$@"`,
+        "fi",
+        `exec uv run --no-sync${pyArg} --project "$HERE/bundle" python "$HERE/bundle/${relScript}" "$@"`,
         "",
       ].join("\n");
       await writeFile(destBinaryPath, wrapper);

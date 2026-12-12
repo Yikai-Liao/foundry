@@ -43,13 +43,44 @@ export async function readRunBundle(
  * Discover shard RunBundles downloaded by `actions/download-artifact`:
  * supports both single-artifact direct extraction (`dir/manifest.json`) and multi-shard subdirs.
  */
-export async function discoverShardBundles(dir: string): Promise<string[]> {
-  if (existsSync(join(dir, "manifest.json"))) return [dir];
+export async function discoverShardBundles(
+  dir: string,
+  expectedPrefix?: string,
+): Promise<string[]> {
+  const prefix = expectedPrefix?.trim() || "";
+  if (!prefix && existsSync(join(dir, "manifest.json"))) return [dir];
   const entries = await readdir(dir, { withFileTypes: true });
-  return entries
-    .filter((e) => e.isDirectory() && existsSync(join(dir, e.name, "manifest.json")))
-    .map((e) => join(dir, e.name))
-    .sort();
+  const direct: string[] = [];
+  const bySlot = new Map<string, { attempt: number; path: string }>();
+  const attemptRe = /^(.+-paired-shard-\d+)-attempt-(\d+)$/;
+
+  for (const e of entries) {
+    if (!e.isDirectory()) continue;
+    if (prefix && !e.name.startsWith(`${prefix}paired-shard-`)) {
+      throw new Error(
+        `Unrelated shard directory "${e.name}" (expected prefix "${prefix}paired-shard-")`,
+      );
+    }
+    const fullPath = join(dir, e.name);
+    if (!existsSync(join(fullPath, "manifest.json"))) {
+      if (prefix) {
+        throw new Error(`Incomplete shard artifact "${e.name}" is missing manifest.json`);
+      }
+      continue;
+    }
+    const m = attemptRe.exec(e.name);
+    if (m) {
+      const slot = m[1]!;
+      const attempt = Number(m[2]!);
+      const prev = bySlot.get(slot);
+      if (!prev || attempt > prev.attempt) {
+        bySlot.set(slot, { attempt, path: fullPath });
+      }
+    } else {
+      direct.push(fullPath);
+    }
+  }
+  return [...direct, ...[...bySlot.values()].map((v) => v.path)].sort();
 }
 
 export interface PreparedExpectation {

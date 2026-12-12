@@ -16,6 +16,9 @@ on:
       python-version:
         type: string
         default: ""
+      lane:
+        type: string
+        default: ""
       namespace:
         type: string
         default: ""
@@ -41,6 +44,35 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Derive deterministic lane key
+        id: lane
+        env:
+          IN_LANE: ${{ inputs.lane }}
+          IN_LANG: ${{ inputs.language }}
+          IN_PLAN: ${{ inputs.plan }}
+          IN_PY: ${{ inputs.python-version }}
+          IN_NS: ${{ inputs.namespace }}
+        run: |
+          python3 - << 'PY' >> "$GITHUB_OUTPUT"
+          import os, re
+          raw = os.environ.get("IN_LANE", "").strip()
+          if not raw:
+              parts = []
+              for val in (
+                  os.environ.get("IN_NS", "").strip(),
+                  os.environ.get("IN_LANG", "").strip(),
+                  os.environ.get("IN_PLAN", "").strip() if os.environ.get("IN_PLAN", "").strip() not in ("", "continuous") else "",
+                  os.environ.get("IN_PY", "").strip(),
+              ):
+                  if val and val not in parts:
+                      parts.append(val)
+              raw = "-".join(parts)
+          slug = re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", raw)
+          slug = re.sub(r"[^A-Za-z0-9._-]+", "-", slug)
+          print(f"id={slug}")
+          print(f"cache_key={slug or 'default'}")
+          print(f"prefix={slug + '-' if slug else ''}")
+          PY
       - name: Install native packages
         if: inputs.apt-packages != ''
         env:
@@ -76,7 +108,7 @@ jobs:
         with:
           variant: ccache
           max-size: 1G
-          key: bench-ccache-${{ inputs.runner }}-${{ steps.cpu.outputs.id }}-${{ inputs.language || 'default' }}-${{ github.repository }}
+          key: bench-ccache-${{ inputs.runner }}-${{ steps.cpu.outputs.id }}-${{ steps.lane.outputs.cache_key }}-${{ github.repository }}
           update-package-index: ${{ runner.os == 'Linux' && inputs.apt-packages == '' }}
       - name: Detect uv Python project
         id: pyproj
@@ -104,6 +136,7 @@ jobs:
         env:
           BENCH_LANG: ${{ inputs.language }}
           BENCH_PLAN: ${{ inputs.plan }}
+          FOUNDRY_PYTHON_VERSION: ${{ inputs.python-version }}
           CC: clang
           CXX: clang++
           CCACHE_DIR: ${{ runner.temp }}/ccache
@@ -127,11 +160,11 @@ jobs:
         with:
           bundle-dir: bench/results/main-peers
           namespace: ${{ inputs.namespace }}
-          summary: ${{ inputs.namespace != '' && format('main {0} anchor tracking', inputs.namespace) || 'main anchor tracking' }}
+          summary: ${{ steps.lane.outputs.id != '' && format('main {0} anchor tracking', steps.lane.outputs.id) || 'main anchor tracking' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ inputs.language != '' && format('{0}-', inputs.language) || '' }}main-benchmark-bundle
+          name: ${{ steps.lane.outputs.prefix }}main-benchmark-bundle-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             bench/results/main-peers/
             !bench/results/main-peers/bin/**
