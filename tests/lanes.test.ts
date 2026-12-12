@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -53,6 +53,7 @@ describe("multi-lane CI workflows, retry shard resolution & namespace validation
     assert.equal(checkNs("py315"), 0);
     assert.equal(checkNs("abi/py315t"), 0);
     assert.equal(checkNs("arm64-neoverse-n2"), 0);
+    assert.equal(checkNs("abi/arm64-neoverse-n2"), 0);
     assert.notEqual(checkNs("py315\npy315t"), 0);
     assert.notEqual(checkNs("py315\r\npy315t"), 0);
     assert.notEqual(checkNs("py315\n../evil"), 0);
@@ -62,9 +63,18 @@ describe("multi-lane CI workflows, retry shard resolution & namespace validation
     assert.notEqual(checkNs("a//b"), 0);
     assert.notEqual(checkNs(".git/hooks"), 0);
     assert.notEqual(checkNs("abi/.git"), 0);
+    assert.notEqual(checkNs("_lanes"), 0);
+    assert.notEqual(checkNs("_root"), 0);
+    assert.notEqual(checkNs("abi/_root"), 0);
 
-    // Verify target_dir="${hist_dir}${NAMESPACE:+/lanes/${NAMESPACE}}" leaves legacy root <uarch>/preview.svg intact
-    assert.equal(/target_dir=.*\/lanes\//.test(actionYaml), true);
+    const runMarker = "      run: |\n";
+    const runStart = actionYaml.indexOf(runMarker);
+    assert.ok(runStart > 0, "action.yml run block must exist");
+    const actionRunScript = actionYaml
+      .slice(runStart + runMarker.length)
+      .split("\n")
+      .map((line) => (line.startsWith("        ") ? line.slice(8) : line))
+      .join("\n");
     const tmp = await mkdtemp(join(tmpdir(), "foundry-ns-disjoint-"));
     try {
       const writePeersBundle = async (
@@ -72,6 +82,7 @@ describe("multi-lane CI workflows, retry shard resolution & namespace validation
         commit: string,
         nsVal: number,
         projTitle = "Demo",
+        uarchName = "arm64-neoverse-n2",
       ) => {
         await mkdir(dir, { recursive: true });
         const prov = {
@@ -96,7 +107,7 @@ describe("multi-lane CI workflows, retry shard resolution & namespace validation
               os: "linux",
               release: "6.8.0",
               arch: "arm64",
-              uarch: "arm64-neoverse-n2",
+              uarch: uarchName,
               cpu_model: "Neoverse-N2",
               logical_cpus: 4,
               affinity: "0",
@@ -153,31 +164,117 @@ describe("multi-lane CI workflows, retry shard resolution & namespace validation
         await writeFile(join(dir, "samples.jsonl"), sampleLines.join("\n").concat("\n"));
       };
 
-      const histRoot = join(tmp, "benchmark-data");
+      // Verify host.uarch === "lanes" and "_lanes" both publish complete histories cleanly
+      for (const reservedHost of ["lanes", "_lanes"]) {
+        const bDir = join(tmp, `b-host-${reservedHost}`);
+        const hDir = join(tmp, `h-host-${reservedHost}`);
+        await writePeersBundle(bDir, "9".repeat(40), 250, `Host ${reservedHost}`, reservedHost);
+        await publishToHistoryDir(bDir, hDir);
+        const mappedDir = join(hDir, `uarch-${reservedHost}`);
+        const idxJson = JSON.parse(await readFile(join(mappedDir, "index.json"), "utf8"));
+        assert.equal(idxJson.uarch, reservedHost);
+        const hostPreview = await readFile(join(mappedDir, "preview.svg"), "utf8");
+        assert.ok(hostPreview.includes("<svg"));
+      }
+
+      // Execute push-benchmark-data/action.yml end-to-end against a real local bare Git repository
+      const bareOrigin = join(tmp, "origin.git");
+      assert.equal(spawnSync("git", ["init", "--bare", "-q", bareOrigin]).status, 0);
+      const shimsDir = join(tmp, "shims");
+      const runnerTemp = join(tmp, "runner-temp");
+      await mkdir(shimsDir, { recursive: true });
+      await mkdir(runnerTemp, { recursive: true });
+      const ghShim = join(shimsDir, "gh");
+      const foundryShim = join(shimsDir, "foundry");
+      const cliEntry = join(process.cwd(), "src/cli.ts");
+      await writeFile(ghShim, "#!/usr/bin/env bash\nexit 0\n");
+      await writeFile(foundryShim, `#!/usr/bin/env bash\nexec bun "${cliEntry}" "$@"\n`);
+      await chmod(ghShim, 0o755);
+      await chmod(foundryShim, 0o755);
+
+      const gitConfig = join(tmp, "gitconfig");
+      await writeFile(
+        gitConfig,
+        `[url "${bareOrigin}"]\n\tinsteadOf = https://github.com/o/r.git\n`,
+      );
+
+      const runAction = (bundleDir: string, ns: string, sha: string, script = actionRunScript) => {
+        const res = spawnSync("bash", ["-c", script], {
+          cwd: tmp,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${shimsDir}:${process.env.PATH ?? ""}`,
+            GIT_CONFIG_GLOBAL: gitConfig,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GH_TOKEN: "test-token",
+            GITHUB_REPOSITORY: "o/r",
+            GITHUB_SHA: sha,
+            RUNNER_TEMP: runnerTemp,
+            BUNDLE_DIR: bundleDir,
+            SUMMARY: `test-${ns || "root"}`,
+            NAMESPACE: ns,
+          },
+        });
+        assert.equal(res.status, 0, `action failed (${ns}): ${res.stderr}`);
+      };
+
+      const gitShow = (gitDir: string, treePath: string) => {
+        const res = spawnSync(
+          "git",
+          [`--git-dir=${gitDir}`, "show", `benchmark-data:${treePath}`],
+          {
+            encoding: "utf8",
+          },
+        );
+        assert.equal(res.status, 0, `missing ${treePath}: ${res.stderr}`);
+        return res.stdout;
+      };
+
       const rootBundle = join(tmp, "b-root");
-      const laneBundle = join(tmp, "b-lane");
-      await writePeersBundle(rootBundle, "1".repeat(40), 500);
-      await writePeersBundle(laneBundle, "2".repeat(40), 100, "Demo 315t");
+      const hostNameLaneBundle = join(tmp, "b-host-collide");
+      const parentLaneBundle1 = join(tmp, "b-abi-1");
+      const childLaneBundle = join(tmp, "b-abi-child");
+      const parentLaneBundle2 = join(tmp, "b-abi-2");
+      await writePeersBundle(rootBundle, "1".repeat(40), 500, "Legacy Root");
+      await writePeersBundle(hostNameLaneBundle, "2".repeat(40), 100, "Lane HostName");
+      await writePeersBundle(parentLaneBundle1, "3".repeat(40), 200, "Lane ABI Parent");
+      await writePeersBundle(childLaneBundle, "4".repeat(40), 350, "Lane ABI Child");
+      await writePeersBundle(parentLaneBundle2, "5".repeat(40), 180, "Lane ABI Parent");
 
-      // Legacy root publish (namespace = "")
-      await publishToHistoryDir(rootBundle, histRoot);
-      const legacyHostPreviewPath = join(histRoot, "arm64-neoverse-n2", "preview.svg");
-      const legacyBefore = await readFile(legacyHostPreviewPath, "utf8");
+      runAction(rootBundle, "", "1".repeat(40));
+      const legacyBefore = gitShow(bareOrigin, "arm64-neoverse-n2/preview.svg");
+      assert.ok(legacyBefore.includes("Legacy Root"));
 
-      // Namespaced publish with namespace colliding with legacy host directory name ("arm64-neoverse-n2")
-      const ns = "arm64-neoverse-n2";
-      const targetDir = join(histRoot, "lanes", ns);
-      await mkdir(targetDir, { recursive: true });
-      await publishToHistoryDir(laneBundle, targetDir);
+      runAction(hostNameLaneBundle, "arm64-neoverse-n2", "2".repeat(40));
+      // Parent -> child AND child -> parent re-publish must keep both previews strictly isolated
+      runAction(parentLaneBundle1, "abi", "3".repeat(40));
+      const parentPreview1 = gitShow(bareOrigin, "_lanes/abi/_root/arm64-neoverse-n2/preview.svg");
+      assert.ok(parentPreview1.includes("Lane ABI Parent"));
 
-      const legacyAfter = await readFile(legacyHostPreviewPath, "utf8");
-      const lanePreview = await readFile(join(targetDir, "preview.svg"), "utf8");
+      runAction(childLaneBundle, "abi/arm64-neoverse-n2", "4".repeat(40));
+      const childPreview1 = gitShow(bareOrigin, "_lanes/abi/arm64-neoverse-n2/_root/preview.svg");
+      assert.ok(childPreview1.includes("Lane ABI Child"));
       assert.equal(
-        legacyAfter,
+        gitShow(bareOrigin, "_lanes/abi/_root/arm64-neoverse-n2/preview.svg"),
+        parentPreview1,
+        "child namespace abi/arm64-neoverse-n2 must not overwrite parent abi per-host preview",
+      );
+
+      runAction(parentLaneBundle2, "abi", "5".repeat(40));
+      assert.equal(
+        gitShow(bareOrigin, "_lanes/abi/arm64-neoverse-n2/_root/preview.svg"),
+        childPreview1,
+        "parent namespace abi re-publish must not overwrite child namespace preview",
+      );
+      assert.equal(
+        gitShow(bareOrigin, "arm64-neoverse-n2/preview.svg"),
         legacyBefore,
         "legacy root per-host preview.svg must remain untouched",
       );
-      assert.notEqual(lanePreview, legacyBefore);
+      assert.ok(
+        gitShow(bareOrigin, "_lanes/arm64-neoverse-n2/_root/preview.svg").includes("Lane HostName"),
+      );
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
@@ -302,10 +399,51 @@ describe("multi-lane CI workflows, retry shard resolution & namespace validation
       },
     } as unknown as OctokitClient;
 
+    const prYaml = await readFile(
+      join(process.cwd(), ".github/workflows/pr-benchmarks.yml"),
+      "utf8",
+    );
+    const prPy = extractEmbeddedPython(prYaml);
+    const derivePrLabel = (envVars: Record<string, string>) => {
+      const res = spawnSync("python3", ["-c", prPy], {
+        env: { ...process.env, GITHUB_RUN_ID: "88", GITHUB_RUN_ATTEMPT: "1", ...envVars },
+        encoding: "utf8",
+      });
+      assert.equal(res.status, 0, res.stderr);
+      const match = res.stdout.split("\n").find((l) => l.startsWith("label="));
+      return match ? match.slice("label=".length) : "";
+    };
+
+    const derivedLabel315 = derivePrLabel({
+      IN_LANE: "",
+      IN_LANG: "",
+      IN_PLAN: "continuous",
+      IN_PY: "3.15",
+    });
+    const explicitLabel315 = derivePrLabel({
+      IN_LANE: "3.15",
+      IN_LANG: "",
+      IN_PLAN: "continuous",
+      IN_PY: "3.15t",
+    });
+    const spoofedAutoExplicit = derivePrLabel({
+      IN_LANE: derivedLabel315,
+      IN_LANG: "",
+      IN_PLAN: "continuous",
+      IN_PY: "3.15t",
+    });
+
     const base = qualifyProjectLane("demo", "");
-    const sameAsProj = qualifyProjectLane("demo", "demo");
-    const l1 = qualifyProjectLane("demo", "python-3.15");
-    const l2 = qualifyProjectLane("demo", "python-3.15t");
+    const sameAsProj = qualifyProjectLane("demo", "lane:demo");
+    const l1 = qualifyProjectLane("demo", "lane:python-3.15");
+    const l2 = qualifyProjectLane("demo", "lane:python-3.15t");
+    const auto315 = qualifyProjectLane("demo", derivedLabel315);
+    const exp315 = qualifyProjectLane("demo", explicitLabel315);
+    const spoof315 = qualifyProjectLane("demo", spoofedAutoExplicit);
+    assert.notEqual(auto315.displayProject, exp315.displayProject);
+    assert.notEqual(auto315.storageProject, exp315.storageProject);
+    assert.notEqual(auto315.displayProject, spoof315.displayProject);
+    assert.notEqual(auto315.storageProject, spoof315.storageProject);
 
     assert.equal(base.displayProject, "demo");
     assert.equal(base.storageProject, "demo");
@@ -320,6 +458,8 @@ describe("multi-lane CI workflows, retry shard resolution & namespace validation
       [sameAsProj, "explicit-demo-lane-v1"],
       [l1, "lane-315-v1"],
       [l2, "lane-315t-v1"],
+      [auto315, "derived-315-v1"],
+      [exp315, "explicit-315-v1"],
     ] as const) {
       await publishPrComment({
         octokit,
@@ -362,7 +502,17 @@ describe("multi-lane CI workflows, retry shard resolution & namespace validation
       markdown: "default-lane-v2",
     });
 
-    assert.equal(comments.length, 4);
+    await publishPrComment({
+      octokit,
+      owner: "o",
+      repo: "r",
+      prNumber: 7,
+      project: auto315.displayProject,
+      sha,
+      markdown: "derived-315-v2",
+    });
+
+    assert.equal(comments.length, 6);
     assert.equal(
       comments.every((c) => !c.minimized),
       true,
@@ -371,6 +521,8 @@ describe("multi-lane CI workflows, retry shard resolution & namespace validation
     assert.ok(comments[1]!.body.includes("explicit-demo-lane-v2"));
     assert.ok(comments[2]!.body.includes("lane-315-v1"));
     assert.ok(comments[3]!.body.includes("lane-315t-v1"));
+    assert.ok(comments[4]!.body.includes("derived-315-v2"));
+    assert.ok(comments[5]!.body.includes("explicit-315-v1"));
     assert.deepEqual(
       checks.map((c) => c.name),
       [
@@ -378,6 +530,8 @@ describe("multi-lane CI workflows, retry shard resolution & namespace validation
         "Benchmarks (demo/demo)",
         "Benchmarks (demo/python-3.15)",
         "Benchmarks (demo/python-3.15t)",
+        `Benchmarks (${auto315.displayProject})`,
+        "Benchmarks (demo/3.15)",
       ],
     );
   });
