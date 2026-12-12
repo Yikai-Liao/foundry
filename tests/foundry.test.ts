@@ -208,7 +208,16 @@ describe("govkit AST anti-bypass, cycles, and DCO checks", () => {
         .length,
       1,
     );
-    assert.equal(checkPrTitle("perf(core): vectorize delimiter scan"), null);
+  });
+
+  test("applies one 500-code-point limit to the full Conventional Commits PR title", () => {
+    const prefix = "perf(core)!: ";
+    const title = `${prefix}${"改".repeat(499 - prefix.length)}🚀`;
+    assert.equal(checkPrTitle(title), null);
+    assert.equal(checkPrTitle(`${title}x`), "PR title exceeds 500 characters (501)");
+    assert.match(checkPrTitle("missing prefix") ?? "", /Conventional Commits/);
+    assert.match(checkPrTitle("fix: ") ?? "", /Conventional Commits/);
+    assert.match(checkPrTitle("fix: trailing period.") ?? "", /period/);
   });
 
   test("enforces genuine git trailer DCO sign-offs and relocated AOT binary execution", {
