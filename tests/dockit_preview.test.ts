@@ -10,12 +10,20 @@ import { test } from "node:test";
 import * as D from "../src/dockit/index.ts";
 
 const [O, C] = ["\x3c", "\x3e"];
-test("dockit renders Loci sketch HTML under 60 KB, escapes XSS, and avoids box overlap", async () => {
-  for (const bad of [{ prNumber: 0 }, { prNumber: -1 }, { title: "" }, { baseRef: "-f" }, { z: 1 }])
+test("dockit renders Chinese mobile Loci sketch HTML under 60 KB, escapes XSS, and avoids overlap", async () => {
+  for (const bad of [
+    { prNumber: 0 },
+    { prNumber: -1 },
+    { title: "" },
+    { baseRef: "-f" },
+    { z: 1 },
+    { brief: { badKey: "x" } },
+  ])
     assert.throws(() => D.previewOptionsSchema.parse(bad));
   const mods = ["a", "b", "c", "d", "e"].map((id, i) => ({ id, files: i + 1, loc: 40 * (i + 1) }));
   const edges = ["a:b", "b:c", "c:a", "a:d", "d:e"].map((s) => ({ from: s[0]!, to: s[2]! }));
-  const { boxes } = D.layoutTopologyNodes(mods, edges);
+  const { boxes, width } = D.layoutTopologyNodes(mods, edges);
+  assert.equal(width, 360);
   for (let i = 0; i < boxes.length; i++)
     for (let j = i + 1; j < boxes.length; j++) {
       const [u, v] = [boxes[i]!, boxes[j]!];
@@ -36,13 +44,40 @@ test("dockit renders Loci sketch HTML under 60 KB, escapes XSS, and avoids box o
     geomeanSpeedup: 1.42,
     svg,
   };
-  const title = `demo ${O}script${C}alert(1)${O}/script${C}`;
-  const html = D.renderLociPreviewHtml({ title, current, bench });
+  const title = `演示 ${O}script${C}alert(1)${O}/script${C}`;
+  const html = D.renderLociPreviewHtml({
+    title,
+    current,
+    bench,
+    brief: {
+      summary: {
+        intent: `收敛 \`core::prim\` ${O}img onerror=x${C}`,
+        tradeoff: "下层保持无策略机制",
+        verification: "已验证单测通过",
+      },
+    },
+  });
   assert.ok(Buffer.byteLength(html, "utf8") < 60_000);
-  for (const tok of ["#FCFBF7", "#1F2428", "LXGW WenKai Screen", "&#60;typename T&#62;"])
-    assert.ok(html.includes(tok));
-  for (const bad of [`${O}script${C}alert`, `${O}script${C}bad`, 'onload="evil()"'])
-    assert.equal(html.includes(bad), false);
+  for (const tok of [
+    'lang="zh-CN"',
+    "#FCFBF7",
+    "#1F2428",
+    "LXGW WenKai Screen",
+    "&#60;typename T&#62;",
+    "改动主旨：",
+    "浅色 / 深色",
+    `${O}details class="fold"${C}`,
+  ])
+    assert.ok(html.includes(tok), `missing token: ${tok}`);
+  for (const bad of [
+    `${O}script${C}alert`,
+    `${O}script${C}bad`,
+    'onload="evil()"',
+    `${O}img onerror`,
+    "Public API & Parameter Contracts",
+    "Loci sketchnote architecture & contract sheet",
+  ])
+    assert.equal(html.includes(bad), false, `unexpected bad token: ${bad}`);
   const [tmp, out] = [await mkdtemp(join(tmpdir(), "dp-")), "out/p.html"];
   try {
     await mkdir(join(tmp, "cpp/include/p"), { recursive: true });
