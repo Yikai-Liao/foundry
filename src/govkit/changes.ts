@@ -53,11 +53,15 @@ export function detectTrustedFileChanges(
   );
 }
 
+const MAX_PR_TITLE_CHARACTERS = 500;
 const CONVENTIONAL_RE =
-  /^(feat|fix|perf|refactor|docs|test|ci|build|chore|revert)(\([a-z0-9_-]+\))?!?: [^\s].{1,62}$/;
+  /^(feat|fix|perf|refactor|docs|test|ci|build|chore|revert)(\([a-z0-9_-]+\))?!?: \S.+$/u;
 
 export function checkPrTitle(title: string): string | null {
-  if (title.length > 72) return `PR title exceeds 72 characters (${title.length})`;
+  const length = Array.from(title).length;
+  if (length > MAX_PR_TITLE_CHARACTERS) {
+    return `PR title exceeds ${MAX_PR_TITLE_CHARACTERS} characters (${length})`;
+  }
   if (title.endsWith(".")) return "PR title must not end with a period";
   if (!CONVENTIONAL_RE.test(title)) {
     return "PR title must follow Conventional Commits: type(optional-scope)!: summary";
