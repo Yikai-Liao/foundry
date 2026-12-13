@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Chinese mobile-first Loci hand-drawn sketchnote HTML preview page builder.
 
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import { z } from "zod";
@@ -58,10 +59,11 @@ const LOCI_CSS =
   "code,.mono,.mono-b,.mono-s{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,monospace;font-variant-numeric:tabular-nums}p code,li code,div code{font-size:.88em;background:rgba(127,127,127,.14);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}" +
   ".eyebrow{display:flex;justify-content:space-between;align-items:center;gap:10px}.tag{font-size:12.5px;color:var(--dl-pen-blue);border:1.2px solid var(--dl-pen-blue);border-radius:999px;padding:2px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.btn{flex:0 0 auto;white-space:nowrap;border:1.4px solid var(--dl-ink);background:var(--dl-card);color:var(--dl-ink);padding:5px 11px;border-radius:7px;cursor:pointer;font-size:12.5px}" +
   ".tldr{position:relative;background:var(--dl-note-y);border:1.5px solid var(--dl-amber);border-radius:9px;padding:14px 14px 12px;margin:14px 0;box-shadow:0 3px 10px rgba(0,0,0,.12)}.pin{position:absolute;top:-10px;left:14px}.tldr ul{margin:0;padding-left:18px}.tldr li{margin:5px 0}" +
-  ".strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 12px;border-top:1.5px dashed var(--dl-muted);border-bottom:1.5px dashed var(--dl-muted);padding:11px 2px;margin:14px 0}.cell-k{font-size:11.5px;color:var(--dl-muted);display:block}.cell-v{font-size:13.5px;font-weight:700}.hero{position:relative;display:inline-block;padding:2px 10px;color:var(--dl-pen-red)}.ring{position:absolute;inset:-3px -4px;width:calc(100% + 8px);height:calc(100% + 6px);pointer-events:none}" +
+  ".strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 12px;border-top:1.5px dashed var(--dl-muted);border-bottom:1.5px dashed var(--dl-muted);padding:11px 2px;margin:14px 0}.strip>*{min-width:0}.cell-k{font-size:11.5px;color:var(--dl-muted);display:block}.cell-v{font-size:13.5px;font-weight:700}.hero{position:relative;display:inline-block;padding:2px 10px;color:var(--dl-pen-red)}.ring{position:absolute;inset:-3px -4px;width:calc(100% + 8px);height:calc(100% + 6px);pointer-events:none}" +
   ".pair{background:var(--dl-card);border:1.2px solid rgba(127,127,127,.26);border-radius:8px;padding:10px 12px;margin:10px 0}.pair-t{font-weight:700;margin-bottom:6px;font-size:14.5px}.bef{border-left:3px solid var(--dl-pen-red);padding-left:9px;margin:5px 0;color:var(--dl-muted);font-size:14px}.aft{border-left:3px solid var(--dl-pen-green);padding-left:9px;margin:6px 0 2px;font-size:14.2px}" +
   ".walk{background:var(--dl-card);border:1.4px dashed var(--dl-pen-blue);border-radius:9px;padding:11px 13px;margin:12px 0}.walk-in{display:block;margin:6px 0 10px;padding:6px 9px;background:var(--dl-note-y);border-radius:6px;font-size:12.5px;overflow-wrap:anywhere}.w-step{position:relative;padding:4px 0 10px 15px;border-left:2px solid var(--dl-pen-blue);margin-left:5px;font-size:14px}.w-step:last-child{padding-bottom:2px;border-left-color:transparent}.w-step::before{content:'';position:absolute;left:-6px;top:9px;width:10px;height:10px;border-radius:50%;background:var(--dl-pen-blue)}.w-out{display:block;margin-top:3px;font-size:12.2px;color:var(--dl-pen-green);overflow-wrap:anywhere}" +
   ".ok-bar{background:var(--dl-note-g);border:1.4px solid var(--dl-pen-green);border-radius:8px;padding:9px 12px;font-size:14px;margin:8px 0}" +
+  ".clause{background:var(--dl-card);border:1.3px solid rgba(127,127,127,.28);border-radius:8px;padding:11px 12px;margin:11px 0}.cl-hd{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 8px;margin-bottom:7px}.cl-f{min-width:0;font-weight:700;font-size:13px;color:var(--dl-pen-blue);overflow-wrap:anywhere;word-break:break-word}.cl-b{flex-shrink:0;white-space:nowrap;font-size:11.5px;font-weight:700;padding:1px 8px;border-radius:999px;border:1.2px solid currentColor}.cb-g{color:var(--dl-pen-green);background:var(--dl-note-g)}.cb-b{color:var(--dl-pen-blue);background:var(--dl-band)}.cb-m{color:var(--dl-muted);background:var(--dl-band)}.cl-en{background:var(--dl-band);border:1px solid var(--dl-band-rim);border-radius:6px;padding:8px 10px;margin:6px 0 8px;font-size:12.4px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}.cl-zh{border-left:3px solid var(--dl-pen-green);padding-left:9px;margin:6px 0 4px;font-size:14.2px}.cl-src{font-size:12.6px;color:var(--dl-muted);margin-top:5px}.clause code{overflow-wrap:anywhere;word-break:break-word;white-space:pre-wrap}" +
   ".sig{background:var(--dl-card);border-left:3.5px solid var(--dl-pen-blue);border-radius:5px;padding:7px 10px;margin:7px 0;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}.sig.add{border-color:var(--dl-pen-green)}.sig.rem{border-color:var(--dl-pen-red);text-decoration:line-through}.sig-loc{display:block;font-size:11px;color:var(--dl-muted);margin-top:3px}" +
   ".sticky{position:relative;background:var(--dl-note-y);border:1.3px solid rgba(127,127,127,.35);border-radius:7px;padding:13px 13px 10px;margin:13px 0}.sticky.ret{background:var(--dl-note-r)}.sticky.adp{background:var(--dl-note-g)}.sticky::before{content:'';position:absolute;top:-7px;left:50%;width:54px;height:13px;margin-left:-27px;background:var(--dl-tape);transform:rotate(-1.5deg);border-radius:2px}.st-hd{font-weight:700;padding-right:76px;margin-bottom:4px}.stamp{position:absolute;top:9px;right:10px;transform:rotate(-4deg);border:1.8px solid currentColor;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:700}" +
   ".st-adp{color:var(--dl-pen-green)}.st-ret{color:var(--dl-pen-red)}.st-fbd{color:var(--dl-amber)}.muted{color:var(--dl-muted);font-size:13.5px}" +
@@ -126,14 +128,20 @@ export function renderLociPreviewHtml(input: {
     : `${cur.symbols.length} 项导出`;
   const cell = (k: string, v: string) =>
     el("div", "", el("span", 'class="cell-k"', k) + el("span", 'class="cell-v mono"', v));
-  const strip = el(
-    "div",
-    'class="strip"',
-    cell("变更范围", esc(scopeVal)) +
+  const stripCells = brief?.metrics?.length
+    ? brief.metrics
+        .map((m) =>
+          cell(
+            esc(m.label),
+            m.highlight ? el("span", 'class="hero"', esc(m.value) + CIRCLE_SVG) : esc(m.value),
+          ),
+        )
+        .join("")
+    : cell("变更范围", esc(scopeVal)) +
       cell("代码增删量", el("span", 'class="hero"', esc(lineDelta) + CIRCLE_SVG)) +
       cell("公开 API 契约", esc(apiVal)) +
-      cell("核心引擎规模", `${sloc} 行 (${cur.modules.length} 模块)`),
-  );
+      cell("核心引擎规模", `${sloc} 行 (${cur.modules.length} 模块)`);
+  const strip = el("div", 'class="strip"', stripCells);
 
   const mechHtml = brief?.mechanisms?.length
     ? brief.mechanisms
@@ -266,7 +274,33 @@ export function renderLociPreviewHtml(input: {
         el("summary", "", `架构隔离边界门禁（${bList.length} 条静态规则在守）`) + el("ul", "", bCards),
       )
     : "";
-  const s3 = sec("三、公开契约、废弃账本与边界铁律", apiDiffHtml + decHtml + bFold + snapFold);
+  const toneCls = { add: "cb-g", refine: "cb-b", meta: "cb-m" } as const;
+  const clausesHtml = (brief?.clauses ?? [])
+    .map((c) => {
+      const bCls = toneCls[c.tone ?? "add"];
+      return el(
+        "div",
+        'class="clause"',
+        el(
+          "div",
+          'class="cl-hd"',
+          el("span", 'class="cl-f mono"', esc(c.file)) +
+            el("span", `class="cl-b mono ${bCls}"`, esc(c.badge)),
+        ) +
+          el("div", 'class="cl-en mono"', esc(c.original)) +
+          el("div", 'class="cl-zh"', `${el("strong", "", "直白释义：")}${fmtCode(c.meaning)}`) +
+          (c.basis !== undefined
+            ? el("div", 'class="cl-src"', `${el("strong", "", "理论与工程依据：")}${fmtCode(c.basis)}`)
+            : ""),
+      );
+    })
+    .join("");
+  const pureDocClauses = cur.symbols.length === 0 && apiChangedCount === 0 && Boolean(clausesHtml);
+  const s3Title = pureDocClauses
+    ? "三、逐文件新增原文、直白释义与边界铁律"
+    : "三、公开契约、废弃账本与边界铁律";
+  const s3Body = (pureDocClauses ? "" : apiDiffHtml) + clausesHtml + decHtml + bFold + snapFold;
+  const s3 = sec(s3Title, s3Body);
 
   const chkHtml = brief?.checks
     ? el(
@@ -340,8 +374,8 @@ export async function buildRepositoryPreview(repoRoot: string, raw?: PreviewOpti
     brief,
     ...topo
   } = previewOptionsSchema.parse(raw ?? {});
-  const policy = loadPolicy(repoRoot);
-  const subs = topo.subsystems ?? policy.code.subsystems;
+  const policy = existsSync(resolve(repoRoot, "policy.toml")) ? loadPolicy(repoRoot) : null;
+  const subs = topo.subsystems ?? policy?.code.subsystems ?? {};
   const [surf, ledger] = [
     await T.analyzeRepositorySurface(repoRoot, topo),
     collectGitDiffLedger(repoRoot, topo.baseRef, topo.headRef ?? "HEAD", subs),
@@ -353,7 +387,7 @@ export async function buildRepositoryPreview(repoRoot: string, raw?: PreviewOpti
     title,
     current: surf.current,
     diff: surf.diff,
-    boundaries: policy.boundaries,
+    boundaries: policy?.boundaries,
     bench,
     ledger,
     brief,

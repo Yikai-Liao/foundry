@@ -72,6 +72,21 @@ export const mechanismPairSchema = z.strictObject({
   after: ne,
 });
 
+export const metricCellSchema = z.strictObject({
+  label: ne,
+  value: ne,
+  highlight: z.boolean().optional(),
+});
+
+export const clauseReviewSchema = z.strictObject({
+  file: ne,
+  badge: ne,
+  tone: z.enum(["add", "refine", "meta"]).optional(),
+  original: ne,
+  meaning: ne,
+  basis: ne.optional(),
+});
+
 export const decisionStampSchema = z.strictObject({
   kind: z.enum(["adopted", "retired", "forbid"]),
   title: ne,
@@ -80,6 +95,7 @@ export const decisionStampSchema = z.strictObject({
 
 export const previewBriefSchema = z.strictObject({
   eyebrow: ne.optional(),
+  metrics: z.array(metricCellSchema).min(2).max(4).optional(),
   summary: z.strictObject({
     intent: ne,
     tradeoff: ne,
@@ -89,6 +105,7 @@ export const previewBriefSchema = z.strictObject({
   hourglass: hourglassDiagramSchema.optional(),
   walkthrough: walkthroughSchema.optional(),
   strata: z.array(stratumBandSchema).min(1).max(6).optional(),
+  clauses: z.array(clauseReviewSchema).min(1).max(12).optional(),
   decisions: z.array(decisionStampSchema).max(12).optional(),
   boundariesZh: z.record(ne, ne).optional(),
   checks: z

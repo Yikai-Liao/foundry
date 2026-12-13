@@ -50,6 +50,20 @@ test("dockit renders Chinese mobile Loci sketch HTML under 60 KB, escapes XSS, a
     current,
     bench,
     brief: {
+      metrics: [
+        { label: "变更范围", value: "5 文件 · +36 / -6 行" },
+        { label: "常驻提示词增量", value: "+56 词 (~72 Tokens)", highlight: true },
+      ],
+      clauses: [
+        {
+          file: "software-design-philosophy/SKILL.md",
+          badge: `+1 条判断 ${O}script${C}bad()${O}/script${C}`,
+          tone: "add",
+          original: `When bridging mechanisms ${O}img onerror=x${C}`,
+          meaning: "每层必须屏蔽新细节，`core::model` 收敛扇出",
+          basis: "SICP §2.2; Ousterhout Ch. 7",
+        },
+      ],
       summary: {
         intent: `收敛 \`core::prim\` ${O}img onerror=x${C}`,
         tradeoff: "下层保持无策略机制",
@@ -106,6 +120,9 @@ test("dockit renders Chinese mobile Loci sketch HTML under 60 KB, escapes XSS, a
     'width="332"',
     'width="216"',
     "Arrow直连",
+    "+56 词 (~72 Tokens)",
+    "直白释义：",
+    "cb-g",
     "二、数据流向沙漏图与真实输入穿行",
     `${O}div class="walk"${C}`,
     `${O}details class="fold"${C}`,
