@@ -10,6 +10,7 @@ import * as A from "../govkit/ast.ts";
 import { verifyGitCommit } from "../govkit/changes.ts";
 import { extractTsImports, syntaxNoComments } from "../govkit/imports.ts";
 import { loadPolicy, matchesAnyGlob } from "../govkit/policy.ts";
+import { resolveEffectiveBaseSha } from "./brief.ts";
 import * as S from "./surfaces.ts";
 
 export type ModuleNode = { id: string; files: number; loc: number };
@@ -204,6 +205,7 @@ export async function analyzeRepositorySurface(repoRoot: string, raw?: TopologyO
   const cfg = { ...opts, ...(Object.keys(subs).length ? { subsystems: subs } : {}) };
   const current = buildSurfaceSnapshot(await readRepoAstFiles(repoRoot, opts.headRef), cfg);
   if (!opts.baseRef) return { current };
-  const baseline = buildSurfaceSnapshot(await readRepoAstFiles(repoRoot, opts.baseRef), cfg);
+  const effBase = resolveEffectiveBaseSha(repoRoot, opts.baseRef, opts.headRef ?? "HEAD");
+  const baseline = buildSurfaceSnapshot(await readRepoAstFiles(repoRoot, effBase), cfg);
   return { current, baseline, diff: diffSurfaceSnapshots(baseline, current) };
 }
