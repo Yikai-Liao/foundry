@@ -216,7 +216,15 @@ export async function computeCoreCodeDelta(
   const countUncounted = async (files: readonly string[], sha: string | null): Promise<number> => {
     let total = 0;
     for (const relPath of files) {
-      if (matchesAnyGlob(relPath, policy.code.core) || matchesAnyGlob(relPath, policy.code.exclude))
+      const isTopLevelCore =
+        matchesAnyGlob(relPath, policy.code.core) && !matchesAnyGlob(relPath, policy.code.exclude);
+      const languageScopes = lang
+        ? [policy.code.languages[lang]].filter((scope) => scope !== undefined)
+        : Object.values(policy.code.languages);
+      const isLanguageCore = languageScopes.some(
+        (scope) => matchesAnyGlob(relPath, scope.core) && !matchesAnyGlob(relPath, scope.exclude),
+      );
+      if (isTopLevelCore || isLanguageCore || matchesAnyGlob(relPath, policy.code.exclude))
         continue;
       if (!detectAstLang(relPath)) continue;
       const source = await blobReader(sha, relPath);

@@ -351,8 +351,12 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
       const source = await readFile(fullPath, "utf8").catch(() => null);
       if (source === null) return;
       checkedFiles++;
-      const isCore =
+      const isTopLevelCore =
         matchesAnyGlob(relPath, policy.code.core) && !matchesAnyGlob(relPath, policy.code.exclude);
+      const isLanguageCore = Object.values(policy.code.languages).some(
+        (scope) => matchesAnyGlob(relPath, scope.core) && !matchesAnyGlob(relPath, scope.exclude),
+      );
+      const isCore = isTopLevelCore || isLanguageCore;
       const productionLoc = detectAstLang(relPath)
         ? extractProductionLines(relPath, source).length
         : 0;

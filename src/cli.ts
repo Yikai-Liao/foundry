@@ -246,7 +246,7 @@ export function createProgram(): Command {
             codeDelta,
             trustedChanges,
           });
-          const { summary } = await generateBundleReport(outDir);
+          const { summary } = await generateBundleReport(outDir, { phase: loadPolicy(root).phase });
           return {
             verdict: summary.verdict,
             measured: summary.measured,
@@ -326,7 +326,7 @@ export function createProgram(): Command {
             cpu: opts.cpu,
             codeDelta,
           });
-          const { summary } = await generateBundleReport(outDir);
+          const { summary } = await generateBundleReport(outDir, { phase: loadPolicy(root).phase });
           return {
             uarch: summary.uarch,
             measured: summary.measured,
@@ -349,9 +349,12 @@ export function createProgram(): Command {
     .description(
       "Regenerate summary.json, report.md, and SVG charts offline without running binaries",
     )
-    .action(async (bundleDir: string) => {
+    .option("--cwd <dir>", "repository root directory")
+    .action(async (bundleDir: string, opts: { cwd?: string }) => {
       const target = resolve(bundleDir);
-      const { summary } = await generateBundleReport(target);
+      const root = opts.cwd ? resolve(opts.cwd) : await repositoryRoot().catch(() => undefined);
+      const phase = root ? loadPolicy(root).phase : "ratchet";
+      const { summary } = await generateBundleReport(target, { phase });
       console.log(
         JSON.stringify({
           out: target,

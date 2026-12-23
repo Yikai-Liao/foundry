@@ -96,6 +96,24 @@ reason = "Small fixture budget"
     });
   });
 
+  it("treats language-scoped core files as core for checks and uncounted LOC", async () => {
+    await withDirectory(async (root) => {
+      await repository(
+        root,
+        `[code.languages.ts]\ncore = ["src/**/*.ts"]\n[code.anti_specialization]\nforbidden_terms = ["benchmark_marker"]\n`,
+        { "src/core.ts": 'export const marker = "benchmark_marker";\n' },
+      );
+      const report = await checkRepositoryGovernance(root);
+      assert.ok(report.diagnostics.some((diagnostic) => diagnostic.includes("benchmark_marker")));
+      assert.equal(report.uncountedProdLoc, 0);
+      assert.equal((await computeCoreCodeDelta(root)).uncounted_current_loc, 0);
+      assert.equal(
+        (await computeCoreCodeDelta(root, "HEAD", undefined, false, "ts")).uncounted_current_loc,
+        0,
+      );
+    });
+  });
+
   it("compares all HEAD legacy blobs and handles deleted and newly added files", async () => {
     await withDirectory(async (root) => {
       await repository(root, 'phase = "refactor"\n[code.legacy]\nglobs = ["legacy/**"]\n', {
