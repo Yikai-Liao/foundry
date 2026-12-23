@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { lstat, readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { diffLines } from "diff";
-import { extractProductionSource } from "./ast.ts";
+import { detectAstLang, extractProductionSource } from "./ast.ts";
 import { verifyGitCommit } from "./changes.ts";
 import { loadPolicy, matchesAnyGlob } from "./policy.ts";
 
@@ -15,6 +15,8 @@ export interface LanguageLocSummary {
   removed: number;
   net: number;
   subsystems: Record<string, number>;
+  uncounted_baseline_loc: number;
+  uncounted_current_loc: number;
 }
 
 export interface CodeDeltaReport extends LanguageLocSummary {
@@ -179,6 +181,8 @@ function evaluateScope(
       net: current_loc - baseline_loc,
       subsystems,
       files,
+      uncounted_baseline_loc: 0,
+      uncounted_current_loc: 0,
     };
   })();
 }
@@ -200,6 +204,8 @@ export async function computeCoreCodeDelta(
       removed: 0,
       net: 0,
       subsystems: {},
+      uncounted_baseline_loc: 0,
+      uncounted_current_loc: 0,
       files: [],
     };
   }
@@ -220,6 +226,19 @@ export async function computeCoreCodeDelta(
       ? readGitRegularBlob(repoRoot, sha, relPath)
       : readFile(join(repoRoot, relPath), "utf8").catch(() => null);
 
+  const countUncounted = async (files: readonly string[], sha: string | null): Promise<number> => {
+    let total = 0;
+    for (const relPath of files) {
+      if (matchesAnyGlob(relPath, policy.code.core) || matchesAnyGlob(relPath, policy.code.exclude))
+        continue;
+      if (!detectAstLang(relPath)) continue;
+      const source = await blobReader(sha, relPath);
+      if (source !== null) total += extractProductionSource(relPath, source).lines.length;
+    }
+    return total;
+  };
+  const uncountedBaselineLoc = await countUncounted(allBaseFiles, baseSha);
+  const uncountedCurrentLoc = await countUncounted(allCurrFiles, currSha);
   const languages: Record<string, LanguageLocSummary> = {};
   const perLangFull = new Map<string, Omit<CodeDeltaReport, "language" | "languages">>();
   for (const [lName, lScope] of langEntries) {
@@ -248,6 +267,8 @@ export async function computeCoreCodeDelta(
 
   return {
     ...primaryRes,
+    uncounted_baseline_loc: uncountedBaselineLoc,
+    uncounted_current_loc: uncountedCurrentLoc,
     ...(chosenLang ? { language: chosenLang } : {}),
     ...(langEntries.length > 0 ? { languages } : {}),
   };
@@ -263,6 +284,7 @@ export function formatCodeDeltaTable(
     `| Production SLOC | ${cell(options.baseline)} | ${cell(options.current)} | Added | Removed | Net |`,
     "|---|---:|---:|---:|---:|---:|",
     `| **Core engine** | ${delta.baseline_loc} | ${delta.current_loc} | ${delta.added} | ${delta.removed} | **${signed(delta.net)}** |`,
+    `| Uncounted production source | ${delta.uncounted_baseline_loc} | ${delta.uncounted_current_loc} | — | — | ${signed(delta.uncounted_current_loc - delta.uncounted_baseline_loc)} |`,
     ...delta.files.map(
       (f) =>
         `| \`${cell(f.path)}\` | ${f.before} | ${f.after} | ${f.added} | ${f.removed} | ${signed(f.after - f.before)} |`,

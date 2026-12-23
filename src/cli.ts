@@ -36,6 +36,7 @@ import {
   computeCoreCodeDelta,
   detectTrustedFileChanges,
   formatCodeDeltaTable,
+  loadPolicy,
 } from "./govkit/index.ts";
 
 function parsePositiveInt(raw: string, label: string): number {
@@ -407,6 +408,7 @@ export function createProgram(): Command {
               cases: prep.cases,
               shardCount,
               builds: prep.builds,
+              phase: loadPolicy(root).phase,
               codeDelta,
               trustedChanges,
             },

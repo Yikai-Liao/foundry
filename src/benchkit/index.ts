@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 export * from "./bundle.ts";
+export * from "./cohorts.ts";
 export * from "./continuous.ts";
 export * from "./github.ts";
 export * from "./history.ts";

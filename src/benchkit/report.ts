@@ -3,9 +3,11 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readRunBundle } from "./bundle.ts";
+import { deriveCohortsFromSummary } from "./cohorts.ts";
 import { formatChange, renderChanges, renderPeers } from "./plot/index.ts";
 import {
   type BlockSample,
+  type CohortSummary,
   type HostProbeSample,
   type PairSample,
   type ResourceSample,
@@ -84,6 +86,7 @@ export interface BundleSummary {
   trustedChanges: string[];
   pairedCases?: CasePairedSummary[];
   peerColumns?: ColumnBlockSummary[];
+  cohorts?: CohortSummary;
 }
 
 function mdCell(value: unknown): string {
@@ -557,6 +560,18 @@ export async function generateBundleReport(
     );
   }
 
+  const cohorts = deriveCohortsFromSummary(summary);
+  if (cohorts) {
+    summary.cohorts = cohorts;
+    const active = cohorts.active;
+    const fallback = cohorts.fallback;
+    mdSections.push(
+      "### Coverage & Fallback Ledger",
+      `Active Cohort (${active.count} / ${active.total}) · geomean speedup ${active.geomean_speedup.toFixed(2)}× · ${active.cases.join(", ") || "none"}`,
+      `Fallback Cohort (${fallback.count} / ${fallback.total}) · clean fallback ${fallback.clean_count}/${fallback.count} · ${fallback.hook_tax_regressions.length ? `hook-tax regressions: ${fallback.hook_tax_regressions.join(", ")}` : "no hook-tax regressions"}`,
+    );
+    if (fallback.hook_tax_regressions.length) summary.verdict = "regression";
+  }
   const markdown = mdSections.join("\n\n");
   await writeFile(join(bundleDir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
   await writeFile(join(bundleDir, "report.md"), `${markdown}\n`);

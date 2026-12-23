@@ -39,8 +39,19 @@ export const languageCodeScopeSchema = z.strictObject({
   subsystems: z.record(z.string(), z.array(nonempty)).default({}),
 });
 
+export const antiSpecializationSchema = z.strictObject({
+  forbid_bench_identifiers: z.boolean().default(false),
+  forbidden_terms: z.array(nonempty).default([]),
+});
+
+export const legacySchema = z.strictObject({
+  globs: z.array(nonempty).default([]),
+  max_lines: z.number().int().nonnegative().optional(),
+});
+
 export const policySchema = z.strictObject({
   schema: z.literal(1),
+  phase: z.enum(["explore", "refactor", "ratchet"]).default("ratchet"),
   license: z
     .strictObject({
       spdx: nonempty,
@@ -61,6 +72,8 @@ export const policySchema = z.strictObject({
       exclude: z.array(nonempty).default([]),
       subsystems: z.record(z.string(), z.array(nonempty)).default({}),
       languages: z.record(z.string(), languageCodeScopeSchema).default({}),
+      anti_specialization: antiSpecializationSchema.optional(),
+      legacy: legacySchema.optional(),
     })
     .default({ core: [], exclude: [], subsystems: {}, languages: {} }),
   trusted_files: z

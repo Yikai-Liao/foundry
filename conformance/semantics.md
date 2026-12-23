@@ -29,6 +29,12 @@ Every benchmark worker (`sdk/cpp/benchkit.hpp`, `sdk/rust/benchkit.rs`, `sdk/go/
    - `paired-revisions`: exact binomial >= 99% two-sided confidence interval on `current_ns / baseline_ns` (normal approximation above `n = 500`); alerts require the entire interval to clear the `±5%` deadzone (`high < 0.95` faster, `low > 1.05` slower).
    - `peer-blocks`: shuffled multi-implementation blocks with two primary calls (`primary` and `primary-aa`) bounding per-run A/A noise.
 
+## Lifecycle governance and benchmark cohorts
+
+Policies may set `phase = "explore"`, `"refactor"`, or `"ratchet"`. Omitted phase defaults to `ratchet`. Explore and refactor retain exact SLOC measurements as advisory telemetry, while ratchet keeps SLOC ceilings blocking. SLOC reports include core production lines and uncounted production lines outside `code.core`. Refactor policies may enable anti-specialization terms and benchmark identifiers from catalog files, and legacy or quarantine budgets must not grow.
+
+Benchmark reports may include an additive `cohorts` field. Execution-tier or activity telemetry partitions cases into Active and Fallback cohorts. The ledger reports active coverage and geomean speedup, clean fallback coverage, and fallback hook-tax regressions below the configurable 0.95 speedup threshold. Explore and refactor continuous verdicts tolerate aggregate fallback-cutover drops when fallback hook-tax regressions are absent.
+
 ## Core Engine Production SLOC
 
 `govkit` (`foundry code` and `max_loc` in `foundry check`) measures **statement-normalized AST Production SLOC**:

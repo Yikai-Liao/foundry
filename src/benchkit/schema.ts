@@ -331,6 +331,8 @@ export const manifestSchema = z.strictObject({
       added: nonnegInt,
       removed: nonnegInt,
       net: z.number().int(),
+      uncounted_baseline_loc: nonnegInt.default(0),
+      uncounted_current_loc: nonnegInt.default(0),
       subsystems: z.record(z.string(), nonnegInt).default({}),
       languages: z
         .record(
@@ -341,6 +343,8 @@ export const manifestSchema = z.strictObject({
             added: nonnegInt,
             removed: nonnegInt,
             net: z.number().int(),
+            uncounted_baseline_loc: nonnegInt.default(0),
+            uncounted_current_loc: nonnegInt.default(0),
             subsystems: z.record(z.string(), nonnegInt).default({}),
           }),
         )
@@ -362,6 +366,26 @@ export const manifestSchema = z.strictObject({
     .optional(),
 });
 
+export const cohortSummarySchema = z.strictObject({
+  active: z.strictObject({
+    count: nonnegInt,
+    total: positiveInt,
+    cases: z.array(nonempty),
+    geomean_speedup: finitePositive,
+  }),
+  fallback: z.strictObject({
+    count: nonnegInt,
+    total: positiveInt,
+    cases: z.array(nonempty),
+    clean_count: nonnegInt,
+    clean_ratio: z.number().min(0).max(1),
+    hook_tax_regressions: z.array(nonempty),
+    max_fallback_tax: z.number().min(0).max(1),
+  }),
+  telemetry: z.array(nonempty),
+});
+
+export type CohortSummary = z.infer<typeof cohortSummarySchema>;
 export type RunManifest = z.infer<typeof manifestSchema>;
 
 export const pairSampleSchema = z.strictObject({

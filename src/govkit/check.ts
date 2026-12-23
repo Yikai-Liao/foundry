@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { lstat, readdir, readFile, readlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SgNode } from "@ast-grep/napi";
-import { detectAstLang, findCommentNodes, isCommentKind, parseSourceAst } from "./ast.ts";
+import {
+  detectAstLang,
+  extractProductionLines,
+  findCommentNodes,
+  isCommentKind,
+  parseSourceAst,
+} from "./ast.ts";
 import { checkBoundariesForFile, checkTypeScriptCycles, syntaxNoComments } from "./imports.ts";
 import { loadPolicy, matchesAnyGlob, type Policy } from "./policy.ts";
 
@@ -267,6 +273,7 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
   ok: boolean;
   checkedFiles: number;
   diagnostics: string[];
+  advisories: string[];
 }> {
   const policy = loadPolicy(repoRoot);
   const paths = [
@@ -285,6 +292,25 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
     ...(await checkDirectoryAllowlists(repoRoot, policy)),
     ...(await checkToolchainPins(repoRoot, paths, policy)),
   ];
+  const advisories: string[] = [];
+  const benchmarkIdentifiers = new Set<string>();
+  for (const catalogPath of paths.filter((p) => /^bench\/.*catalog\.toml$/.test(p))) {
+    const catalog = await readFile(join(repoRoot, catalogPath), "utf8").catch(() => "");
+    for (const match of catalog.matchAll(/(?:id|name|label)\s*=\s*"([^"]+)"/g)) {
+      for (const identifier of match[1]!
+        .split(/[^A-Za-z0-9_]+/)
+        .filter((part) => part.length >= 3)) {
+        benchmarkIdentifiers.add(identifier);
+      }
+    }
+  }
+  const antiTerms = [
+    ...(policy.code.anti_specialization?.forbidden_terms ?? []),
+    ...(policy.code.anti_specialization?.forbid_bench_identifiers ? [...benchmarkIdentifiers] : []),
+  ];
+  const antiPatterns = antiTerms.map(
+    (term) => [term, new RegExp(`\\b${term.replace(/[^A-Za-z0-9_]/g, "\\$&")}\\b`, "i")] as const,
+  );
 
   const tsSources = new Map<string, string>();
   let checkedFiles = 0;
@@ -296,6 +322,28 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
       const source = await readFile(fullPath, "utf8").catch(() => null);
       if (source === null) return;
       checkedFiles++;
+      const isCore =
+        matchesAnyGlob(relPath, policy.code.core) && !matchesAnyGlob(relPath, policy.code.exclude);
+      if (isCore && antiPatterns.length > 0) {
+        for (const [term, pattern] of antiPatterns) {
+          if (pattern.test(source)) {
+            diagnostics.push(
+              `${relPath}:1:1 [anti-specialization] Forbidden benchmark-specific term "${term}" in code.core`,
+            );
+          }
+        }
+      }
+      if (policy.phase !== "ratchet") {
+        for (const rule of policy.max_loc) {
+          if (!matchesAnyGlob(relPath, rule.files)) continue;
+          const prodLoc = extractProductionLines(relPath, source).length;
+          if (prodLoc > rule.max_lines) {
+            advisories.push(
+              `${relPath}:1:1 [${rule.name}] advisory SLOC ${prodLoc} exceeds max ${rule.max_lines} (${rule.reason})`,
+            );
+          }
+        }
+      }
       if (
         policy.license &&
         matchesAnyGlob(relPath, policy.license.include) &&
@@ -315,7 +363,44 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
       diagnostics.push(...checkBoundariesForFile(relPath, source, policy));
     }),
   );
+  if (policy.phase === "refactor" && policy.code.legacy?.globs.length) {
+    const currentLegacy = paths.filter((path) => matchesAnyGlob(path, policy.code.legacy!.globs));
+    const baselineLegacy = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    })
+      .split("\\n")
+      .filter((path) => path && matchesAnyGlob(path, policy.code.legacy!.globs));
+    const count = (list: readonly string[]) =>
+      list.reduce(
+        (total, path) =>
+          total + extractProductionLines(path, readFileSync(join(repoRoot, path), "utf8")).length,
+        0,
+      );
+    const currentCount = count(currentLegacy);
+    let baselineCount = 0;
+    for (const path of baselineLegacy) {
+      const source = execFileSync("git", ["show", `HEAD:${path}`], {
+        cwd: repoRoot,
+        encoding: "utf8",
+      });
+      baselineCount += extractProductionLines(path, source).length;
+    }
+    if (currentCount > baselineCount)
+      diagnostics.push(
+        `[legacy-monotonicity] Legacy production SLOC grew from ${baselineCount} to ${currentCount}`,
+      );
+    if (policy.code.legacy.max_lines !== undefined && currentCount > policy.code.legacy.max_lines)
+      diagnostics.push(
+        `[legacy-budget] Legacy production SLOC ${currentCount} exceeds max ${policy.code.legacy.max_lines}`,
+      );
+  }
   diagnostics.push(...checkTypeScriptCycles(tsSources));
   const sorted = [...new Set(diagnostics)].sort();
-  return { ok: sorted.length === 0, checkedFiles, diagnostics: sorted };
+  return {
+    ok: sorted.length === 0,
+    checkedFiles,
+    diagnostics: sorted,
+    advisories: [...new Set(advisories)].sort(),
+  };
 }

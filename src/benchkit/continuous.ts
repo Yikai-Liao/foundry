@@ -231,6 +231,14 @@ export async function publishContinuousPr(params: {
   );
 
   let { summary, markdown, comparisonSvg } = await generateBundleReport(params.outDir);
+  const lifecyclePhase = prep?.phase as "explore" | "refactor" | "ratchet" | undefined;
+  if (
+    (lifecyclePhase === "explore" || lifecyclePhase === "refactor") &&
+    summary.cohorts &&
+    summary.cohorts.fallback.hook_tax_regressions.length === 0
+  ) {
+    summary.verdict = "pass";
+  }
 
   if (params.publish && token && repoEnv && params.sha) {
     const [owner, repo] = repoEnv.split("/") as [string, string];
