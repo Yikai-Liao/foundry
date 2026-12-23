@@ -14,7 +14,7 @@ Build a small, deterministic verification, benchmarking, and governance engine s
 
 ## Development loop
 
-Run from the repository root with Bun 1.4.5:
+Run from the repository root with Bun 1.5.0:
 
 - Lint and self-governance gate: `bun run lint`
 - Typecheck: `bun run typecheck`
