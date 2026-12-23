@@ -3,7 +3,12 @@
 import type { CohortSummary } from "./schema.ts";
 import { geomean } from "./statistics.ts";
 
-type CohortRow = { id: string; speedup: number; aux: Record<string, number> };
+export type CohortRow = {
+  id: string;
+  speedup: number;
+  speedup_high?: number;
+  aux: Record<string, number>;
+};
 
 export function deriveCohortsFromSummary(summary: {
   pairedCases?: readonly { id: string; ratio: number; aux: Record<string, { current: number }> }[];
@@ -11,6 +16,7 @@ export function deriveCohortsFromSummary(summary: {
     case_id: string;
     implementation: string;
     speedup_vs_ref: number;
+    speedup_high?: number;
     aux: Record<string, number>;
   }[];
   project: { primary: string };
@@ -23,12 +29,26 @@ export function deriveCohortsFromSummary(summary: {
       }))
     : (summary.peerColumns ?? [])
         .filter((row) => row.implementation === summary.project.primary)
-        .map((row) => ({ id: row.case_id, speedup: row.speedup_vs_ref, aux: row.aux }));
+        .map((row) => ({
+          id: row.case_id,
+          speedup: row.speedup_vs_ref,
+          speedup_high: row.speedup_high,
+          aux: row.aux,
+        }));
   return deriveCohorts(rows);
 }
 
-function deriveCohorts(rows: readonly CohortRow[]): CohortSummary | undefined {
-  const telemetryKeys = ["execution_tier", "fallback", "compiled_functions", "native_calls"];
+export function deriveCohorts(
+  rows: readonly CohortRow[],
+  maxFallbackTax = 0.05,
+): CohortSummary | undefined {
+  const telemetryKeys = [
+    "execution_tier",
+    "fallback",
+    "compiled_functions",
+    "native_calls",
+    "unit_allocs",
+  ];
   const telemetry = new Set(
     rows.flatMap((row) => telemetryKeys.filter((key) => row.aux[key] !== undefined)),
   );
@@ -36,11 +56,16 @@ function deriveCohorts(rows: readonly CohortRow[]): CohortSummary | undefined {
   const isFallback = (row: CohortRow) => {
     if (row.aux.fallback !== undefined) return row.aux.fallback > 0;
     if (row.aux.execution_tier !== undefined) return row.aux.execution_tier <= 0;
-    return (row.aux.compiled_functions ?? 1) <= 0 && (row.aux.native_calls ?? 1) <= 0;
+    const counters = ["compiled_functions", "native_calls", "unit_allocs"]
+      .map((key) => row.aux[key])
+      .filter((value): value is number => value !== undefined);
+    return counters.length > 0 && counters.every((value) => value <= 0);
   };
   const active = rows.filter((row) => !isFallback(row));
   const fallback = rows.filter(isFallback);
-  const hookTaxRegressions = fallback.filter((row) => row.speedup < 0.95).map((row) => row.id);
+  const hookTaxRegressions = fallback
+    .filter((row) => (row.speedup_high ?? row.speedup) < 1 - maxFallbackTax)
+    .map((row) => row.id);
   return {
     active: {
       count: active.length,
@@ -59,7 +84,7 @@ function deriveCohorts(rows: readonly CohortRow[]): CohortSummary | undefined {
         ? (fallback.length - hookTaxRegressions.length) / fallback.length
         : 1,
       hook_tax_regressions: hookTaxRegressions,
-      max_fallback_tax: 0.05,
+      max_fallback_tax: maxFallbackTax,
     },
     telemetry: [...telemetry].sort(),
   };
