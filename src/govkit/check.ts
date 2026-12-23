@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { lstat, readdir, readFile, readlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SgNode } from "@ast-grep/napi";
+import { parse as parseToml } from "smol-toml";
 import {
   detectAstLang,
   extractProductionLines,
@@ -274,6 +275,7 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
   checkedFiles: number;
   diagnostics: string[];
   advisories: string[];
+  uncountedProdLoc: number;
 }> {
   const policy = loadPolicy(repoRoot);
   const paths = [
@@ -294,13 +296,31 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
   ];
   const advisories: string[] = [];
   const benchmarkIdentifiers = new Set<string>();
-  for (const catalogPath of paths.filter((p) => /^bench\/.*catalog\.toml$/.test(p))) {
-    const catalog = await readFile(join(repoRoot, catalogPath), "utf8").catch(() => "");
-    for (const match of catalog.matchAll(/(?:id|name|label)\s*=\s*"([^"]+)"/g)) {
-      for (const identifier of match[1]!
-        .split(/[^A-Za-z0-9_]+/)
-        .filter((part) => part.length >= 3)) {
-        benchmarkIdentifiers.add(identifier);
+  const collectIdentifiers = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const entry of value) collectIdentifiers(entry);
+    } else if (value && typeof value === "object") {
+      for (const [key, entry] of Object.entries(value)) {
+        if (["id", "name", "label"].includes(key) && typeof entry === "string") {
+          benchmarkIdentifiers.add(entry);
+          for (const part of entry.split(/[^A-Za-z0-9_]+/).filter(Boolean)) {
+            benchmarkIdentifiers.add(part);
+          }
+        }
+        collectIdentifiers(entry);
+      }
+    }
+  };
+  if (policy.code.anti_specialization?.forbid_bench_identifiers) {
+    for (const catalogPath of paths.filter((p) => /(?:^|\/)catalog\.toml$/.test(p))) {
+      const st = await lstat(join(repoRoot, catalogPath)).catch(() => null);
+      if (!st?.isFile()) continue;
+      try {
+        collectIdentifiers(parseToml(await readFile(join(repoRoot, catalogPath), "utf8")));
+      } catch (error) {
+        diagnostics.push(
+          `${catalogPath}:1:1 [anti-specialization] Cannot read catalog identifiers (${String(error)})`,
+        );
       }
     }
   }
@@ -309,11 +329,20 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
     ...(policy.code.anti_specialization?.forbid_bench_identifiers ? [...benchmarkIdentifiers] : []),
   ];
   const antiPatterns = antiTerms.map(
-    (term) => [term, new RegExp(`\\b${term.replace(/[^A-Za-z0-9_]/g, "\\$&")}\\b`, "i")] as const,
+    (term) =>
+      [
+        term,
+        new RegExp(
+          `(?<![A-Za-z0-9_])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`,
+          "i",
+        ),
+      ] as const,
   );
 
   const tsSources = new Map<string, string>();
   let checkedFiles = 0;
+  let uncountedProdLoc = 0;
+  let currentLegacyLoc = 0;
   await Promise.all(
     paths.map(async (relPath) => {
       const fullPath = join(repoRoot, relPath);
@@ -324,6 +353,15 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
       checkedFiles++;
       const isCore =
         matchesAnyGlob(relPath, policy.code.core) && !matchesAnyGlob(relPath, policy.code.exclude);
+      const productionLoc = detectAstLang(relPath)
+        ? extractProductionLines(relPath, source).length
+        : 0;
+      if (!isCore && !matchesAnyGlob(relPath, policy.code.exclude)) {
+        uncountedProdLoc += productionLoc;
+      }
+      if (policy.code.legacy && matchesAnyGlob(relPath, policy.code.legacy.globs)) {
+        currentLegacyLoc += productionLoc;
+      }
       if (isCore && antiPatterns.length > 0) {
         for (const [term, pattern] of antiPatterns) {
           if (pattern.test(source)) {
@@ -364,20 +402,21 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
     }),
   );
   if (policy.phase === "refactor" && policy.code.legacy?.globs.length) {
-    const currentLegacy = paths.filter((path) => matchesAnyGlob(path, policy.code.legacy!.globs));
-    const baselineLegacy = execFileSync("git", ["ls-tree", "-r", "--name-only", "HEAD"], {
+    const baselineLegacy = execFileSync("git", ["ls-tree", "-r", "-z", "HEAD"], {
       cwd: repoRoot,
       encoding: "utf8",
     })
-      .split("\\n")
-      .filter((path) => path && matchesAnyGlob(path, policy.code.legacy!.globs));
-    const count = (list: readonly string[]) =>
-      list.reduce(
-        (total, path) =>
-          total + extractProductionLines(path, readFileSync(join(repoRoot, path), "utf8")).length,
-        0,
-      );
-    const currentCount = count(currentLegacy);
+      .split("\0")
+      .filter(Boolean)
+      .flatMap((entry) => {
+        const tab = entry.indexOf("\t");
+        const meta = entry.slice(0, tab);
+        const path = entry.slice(tab + 1);
+        return meta?.startsWith("100") && path && matchesAnyGlob(path, policy.code.legacy!.globs)
+          ? [path]
+          : [];
+      });
+    const currentCount = currentLegacyLoc;
     let baselineCount = 0;
     for (const path of baselineLegacy) {
       const source = execFileSync("git", ["show", `HEAD:${path}`], {
@@ -400,6 +439,7 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
   return {
     ok: sorted.length === 0,
     checkedFiles,
+    uncountedProdLoc,
     diagnostics: sorted,
     advisories: [...new Set(advisories)].sort(),
   };

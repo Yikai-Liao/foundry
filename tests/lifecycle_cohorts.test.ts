@@ -1,9 +1,47 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 import { strict as assert } from "node:assert";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
-import { deriveCohorts } from "../src/benchkit/cohorts.ts";
+import { deriveCohorts, deriveCohortsFromSummary } from "../src/benchkit/cohorts.ts";
+import { publishContinuousPr } from "../src/benchkit/continuous.ts";
+import type { OctokitClient } from "../src/benchkit/github.ts";
+import { generateBundleReport } from "../src/benchkit/report.ts";
+import { cohortSummarySchema, manifestSchema } from "../src/benchkit/schema.ts";
+import { checkRepositoryGovernance } from "../src/govkit/check.ts";
+import { computeCoreCodeDelta } from "../src/govkit/loc.ts";
 import { policySchema } from "../src/govkit/policy.ts";
+
+const cli = resolve("src/cli.ts");
+type Phase = "explore" | "refactor" | "ratchet";
+
+async function withDirectory(run: (root: string) => Promise<void>): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "foundry-lifecycle-"));
+  try {
+    await run(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+async function put(root: string, path: string, source: string): Promise<void> {
+  await mkdir(join(root, path, ".."), { recursive: true });
+  await writeFile(join(root, path), source);
+}
+
+async function repository(root: string, policy: string, files: Record<string, string>) {
+  await put(root, "policy.toml", `schema = 1\n${policy}\n[symlinks]\n`);
+  for (const [path, source] of Object.entries(files)) await put(root, path, source);
+  const git = (args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+  git(["init", "-q"]);
+  git(["config", "user.name", "Lifecycle Tester"]);
+  git(["config", "user.email", "lifecycle@example.com"]);
+  git(["add", "-A"]);
+  git(["commit", "-qm", "test: baseline"]);
+}
 
 describe("lifecycle policy phases", () => {
   it("defaults omitted phase to ratchet and accepts every lifecycle phase", () => {
@@ -13,18 +51,133 @@ describe("lifecycle policy phases", () => {
     }
   });
 
-  it("accepts anti-specialization and legacy controls", () => {
-    const policy = policySchema.parse({
-      schema: 1,
-      phase: "refactor",
-      code: {
-        anti_specialization: { forbid_bench_identifiers: true, forbidden_terms: ["special_case"] },
-        legacy: { globs: ["legacy/**"], max_lines: 100 },
-      },
+  for (const phase of ["explore", "refactor", "ratchet", undefined] as const) {
+    it(`keeps max_loc ${phase ?? "omitted phase"} semantics through the CLI`, async () => {
+      await withDirectory(async (root) => {
+        await repository(
+          root,
+          `${phase ? `phase = "${phase}"\n` : ""}
+[code]
+core = ["src/**"]
+exclude = ["excluded.ts"]
+[[max_loc]]
+name = "module-budget"
+files = ["src/**"]
+max_lines = 1
+reason = "Small fixture budget"
+`,
+          {
+            "src/core.ts": "export const first = 1;\nexport const second = 2;\n",
+            "outside.ts": "export const outside = 1;\nexport const extra = 2;\n",
+            "excluded.ts": "export const ignored = 1;\n",
+          },
+        );
+        const report = await checkRepositoryGovernance(root);
+        const advisory = phase === "explore" || phase === "refactor";
+        assert.equal(report.ok, advisory);
+        assert.equal(report.advisories.length, advisory ? 1 : 0);
+        assert.equal(report.diagnostics.length, advisory ? 0 : 1);
+        assert.equal(report.uncountedProdLoc, 2);
+        const check = spawnSync("bun", [cli, "check", "--cwd", root], { encoding: "utf8" });
+        assert.equal(check.status, advisory ? 0 : 1, check.stderr);
+        assert.equal(JSON.parse(check.stdout).uncountedProdLoc, 2);
+        const code = spawnSync("bun", [cli, "code", "--cwd", root], { encoding: "utf8" });
+        assert.equal(code.status, 0, code.stderr);
+        assert.equal(JSON.parse(code.stdout).uncounted_current_loc, 2);
+      });
     });
-    assert.equal(policy.code.anti_specialization?.forbid_bench_identifiers, true);
-    assert.deepEqual(policy.code.legacy?.globs, ["legacy/**"]);
+  }
+
+  it("counts unscoped production source even when code.core is empty", async () => {
+    await withDirectory(async (root) => {
+      await repository(root, "", { "outside.ts": "export const outside = 1;\n" });
+      assert.equal((await computeCoreCodeDelta(root)).uncounted_current_loc, 1);
+      assert.equal((await checkRepositoryGovernance(root)).uncountedProdLoc, 1);
+    });
   });
+
+  it("compares all HEAD legacy blobs and handles deleted and newly added files", async () => {
+    await withDirectory(async (root) => {
+      await repository(root, 'phase = "refactor"\n[code.legacy]\nglobs = ["legacy/**"]\n', {
+        "legacy/first.ts": "export const first = 1;\n",
+        "legacy/second.ts": "export const second = 2;\n",
+        "legacy/line\nbreak.ts": "export const third = 3;\n",
+      });
+      assert.equal((await checkRepositoryGovernance(root)).ok, true);
+      await rm(join(root, "legacy/first.ts"));
+      assert.equal((await checkRepositoryGovernance(root)).ok, true);
+      await put(root, "legacy/replacement.ts", "export const replacement = 4;\n");
+      assert.equal((await checkRepositoryGovernance(root)).ok, true);
+      await put(root, "legacy/growth.ts", "export const growth = 5;\n");
+      const report = await checkRepositoryGovernance(root);
+      assert.equal(report.ok, false);
+      assert.ok(
+        report.diagnostics.some((d) => d.includes("Legacy production SLOC grew from 3 to 4")),
+      );
+    });
+  });
+
+  it("enforces an absolute legacy budget in refactor", async () => {
+    await withDirectory(async (root) => {
+      await repository(
+        root,
+        'phase = "refactor"\n[code.legacy]\nglobs = ["legacy/**"]\nmax_lines = 0\n',
+        {
+          "legacy/first.ts": "export const first = 1;\n",
+        },
+      );
+      const report = await checkRepositoryGovernance(root);
+      assert.equal(report.ok, false);
+      assert.ok(report.diagnostics.some((d) => d.includes("[legacy-budget]")));
+    });
+  });
+
+  for (const phase of ["explore", "refactor"] as const) {
+    it(`enforces catalog identifiers and explicit terms in ${phase}`, async () => {
+      await withDirectory(async (root) => {
+        await repository(
+          root,
+          `phase = "${phase}"
+[code]
+core = ["src/**"]
+exclude = ["src/excluded.ts"]
+[code.anti_specialization]
+forbid_bench_identifiers = true
+forbidden_terms = ["forbidden.term"]
+`,
+          {
+            "catalog.toml":
+              '[project]\nid = \'xy\'\n[[cases]]\nid = \'catalog_case\'\nname = "quoted\\u005fcase"\nlabel = """MultilineCase"""\n',
+            "bench/nested/catalog.toml": "[[operations]]\nid = 'nested_case'\n",
+            "src/core.ts":
+              'export const marker = "xy catalog_case quoted_case MultilineCase nested_case forbidden.term";\n',
+            "src/excluded.ts": 'export const marker = "catalog_case";\n',
+            "outside.ts": 'export const marker = "catalog_case";\n',
+          },
+        );
+        const report = await checkRepositoryGovernance(root);
+        assert.equal(report.ok, false);
+        for (const term of [
+          "xy",
+          "catalog_case",
+          "quoted_case",
+          "MultilineCase",
+          "nested_case",
+          "forbidden.term",
+        ]) {
+          assert.ok(
+            report.diagnostics.some((d) => d.includes(`"${term}"`)),
+            term,
+          );
+        }
+        assert.ok(report.diagnostics.every((d) => d.startsWith("src/core.ts:")));
+        await put(root, "src/core.ts", "export const ordinary = 1;\n");
+        assert.equal((await checkRepositoryGovernance(root)).ok, true);
+        await put(root, "catalog.toml", "not valid TOML");
+        assert.equal((await checkRepositoryGovernance(root)).ok, false);
+      });
+    });
+  }
 });
 
 describe("execution cohorts", () => {
@@ -32,41 +185,329 @@ describe("execution cohorts", () => {
     assert.equal(deriveCohorts([{ id: "case", speedup: 1, aux: {} }]), undefined);
   });
 
-  it("classifies a single zero compiled_functions counter as fallback", () => {
+  it("classifies zero activity as fallback and exposes every missing telemetry row", () => {
+    for (const key of [
+      "execution_tier",
+      "fallback",
+      "compiled_functions",
+      "native_calls",
+      "unit_allocs",
+    ]) {
+      const summary = deriveCohorts([
+        { id: "instrumented", speedup: 1, aux: { [key]: key === "fallback" ? 1 : 0 } },
+        { id: "missing", speedup: 0.5, aux: { unrelated: 1 } },
+      ]);
+      assert.deepEqual(summary?.active.cases, []);
+      assert.deepEqual(summary?.fallback.cases, ["instrumented"]);
+      assert.deepEqual(summary?.uninstrumented.cases, ["missing"]);
+      assert.equal(summary?.uninstrumented.count, 1);
+      cohortSummarySchema.parse(summary);
+    }
+  });
+
+  it("uses paired CI99 lower time-ratio bounds for upper speedup bounds", () => {
+    const summary = deriveCohortsFromSummary({
+      project: { primary: "v" },
+      pairedCases: [
+        { id: "uncertain", ratio: 1.2, low: 1.02, aux: { fallback: { current: 1 } } },
+        { id: "taxed", ratio: 1.2, low: 1.1, aux: { fallback: { current: 1 } } },
+      ],
+    });
+    assert.deepEqual(summary?.fallback.hook_tax_regressions, ["taxed"]);
+    assert.equal(summary?.fallback.clean_count, 1);
+  });
+
+  it("reports active coverage, clean fallback coverage, and configured hook tax", () => {
     const summary = deriveCohorts([
-      { id: "fallback", speedup: 1, aux: { compiled_functions: 0 } },
       { id: "active", speedup: 2, aux: { compiled_functions: 3 } },
+      { id: "clean", speedup: 0.92, speedup_high: 0.96, aux: { compiled_functions: 0 } },
+      { id: "taxed", speedup: 0.69, speedup_high: 0.7, aux: { compiled_functions: 0 } },
     ]);
-    assert.deepEqual(summary?.active.cases, ["active"]);
-    assert.deepEqual(summary?.fallback.cases, ["fallback"]);
-  });
-
-  it("uses confidence upper bounds and reports clean and taxed fallback cases", () => {
-    const summary = deriveCohorts([
-      ...Array.from({ length: 5 }, (_, index) => ({
-        id: `active-${index}`,
-        speedup: 81.36,
-        aux: { native_calls: 1 },
-      })),
-      ...Array.from({ length: 54 }, (_, index) => ({
-        id: `fallback-${index}`,
-        speedup: 1,
-        speedup_high: 1,
-        aux: { compiled_functions: 0 },
-      })),
-      { id: "hook-tax", speedup: 0.69, speedup_high: 0.7, aux: { compiled_functions: 0 } },
-    ]);
-    assert.equal(summary?.active.count, 5);
-    assert.equal(summary?.fallback.count, 55);
-    assert.equal(summary?.fallback.clean_count, 54);
-    assert.deepEqual(summary?.fallback.hook_tax_regressions, ["hook-tax"]);
-  });
-
-  it("supports a configured fallback tax threshold", () => {
-    const summary = deriveCohorts(
-      [{ id: "fallback", speedup: 0.92, speedup_high: 0.96, aux: { compiled_functions: 0 } }],
-      0.05,
+    assert.equal(summary?.active.geomean_speedup, 2);
+    assert.equal(summary?.fallback.clean_ratio, 0.5);
+    assert.deepEqual(summary?.fallback.hook_tax_regressions, ["taxed"]);
+    assert.deepEqual(
+      deriveCohorts([{ id: "clean", speedup: 0.92, aux: { fallback: 1 } }], 0.1)?.fallback
+        .hook_tax_regressions,
+      [],
     );
-    assert.deepEqual(summary?.fallback.hook_tax_regressions, []);
   });
+});
+
+type FixtureCase = { name: string; ratio: number; aux?: Record<string, number> };
+
+async function bundle(
+  root: string,
+  mode: "paired-revisions" | "peer-blocks",
+  cases: FixtureCase[],
+  expectedTelemetry = true,
+) {
+  await mkdir(root, { recursive: true });
+  const provenance = {
+    commit: "1".repeat(40),
+    commit_time: "2026-12-12T00:00:00Z",
+    dirty: false,
+    source_sha256: "a".repeat(64),
+    binary_sha256: "b".repeat(64),
+    compiler: "fixture",
+    flags: "-O3",
+    isa: "x86_64",
+  };
+  const manifest = manifestSchema.parse({
+    schema: "benchkit.manifest.v1",
+    mode,
+    created_at: "2026-12-12T00:00:00Z",
+    project: { id: "lifecycle", title: "Lifecycle", repo: "o/r", primary: "v" },
+    plan: { name: "continuous", pairs_or_blocks: 30, warm_ms: 1, window_or_sample_ms: 1 },
+    host: {
+      os: "linux",
+      release: "fixture",
+      arch: "x64",
+      uarch: "fixture",
+      cpu_model: "fixture",
+      logical_cpus: 1,
+      affinity: "0",
+      aslr: "disabled",
+    },
+    builds: { baseline: provenance, current: provenance },
+    operations: [
+      {
+        id: "op",
+        label: "Operation",
+        reference: "ref",
+        aux_metrics: expectedTelemetry
+          ? [{ id: "fallback", label: "Fallback", unit: "count" }]
+          : [],
+      },
+    ],
+    implementations: [
+      { id: "v", label: "Primary", role: "primary", language: "ts", stable: true },
+      { id: "ref", label: "Reference", role: "reference", language: "ts", stable: true },
+    ],
+    cases: cases.map((c) => ({
+      id: `op/${c.name}@serial`,
+      operation: "op",
+      axes: { name: c.name },
+      columns: ["v/serial", "ref/serial"],
+      work_units: 1,
+    })),
+    shard: { index: 1, count: 1, all_cases: cases.map((c) => `op/${c.name}@serial`) },
+  });
+  const samples: unknown[] = [];
+  for (const c of cases) {
+    for (let index = 0; index < 30; index++) {
+      const shared = {
+        case_id: `op/${c.name}@serial`,
+        batch: 1,
+        work_units: 1,
+        digest: "0123456789abcdef",
+        verified: true,
+      };
+      if (mode === "paired-revisions") {
+        samples.push({
+          ...shared,
+          kind: "pair",
+          pair: index,
+          order: "AB",
+          baseline_ns: 1000,
+          current_ns: 1000 * c.ratio,
+          baseline_aux: {},
+          current_aux: c.aux ?? {},
+        });
+      } else {
+        for (const [slot, column] of ["v/serial", "v-aa/serial", "ref/serial"].entries()) {
+          samples.push({
+            ...shared,
+            kind: "block",
+            block: index,
+            column,
+            slot,
+            elapsed_ns: column === "ref/serial" ? 1000 : 1000 * c.ratio,
+            aux: column === "ref/serial" ? {} : (c.aux ?? {}),
+          });
+        }
+      }
+    }
+  }
+  await put(root, "manifest.json", JSON.stringify(manifest));
+  await put(root, "samples.jsonl", samples.map((s) => JSON.stringify(s)).join("\n"));
+  return manifest;
+}
+
+const scenarios = [
+  {
+    name: "clean fallback",
+    cases: [{ name: "clean", ratio: 1.051, aux: { fallback: 1 } }],
+    staged: "pass",
+  },
+  {
+    name: "fallback hook tax",
+    cases: [{ name: "taxed", ratio: 1.2, aux: { fallback: 1 } }],
+    staged: "regression",
+  },
+  {
+    name: "active regression beside clean fallback",
+    cases: [
+      { name: "clean", ratio: 1.051, aux: { fallback: 1 } },
+      { name: "active", ratio: 1.2, aux: { fallback: 0 } },
+    ],
+    staged: "regression",
+  },
+  {
+    name: "partial telemetry",
+    cases: [
+      { name: "clean", ratio: 1.051, aux: { fallback: 1 } },
+      { name: "missing", ratio: 1.2 },
+    ],
+    staged: "regression",
+  },
+  { name: "missing telemetry", cases: [{ name: "missing", ratio: 1.2 }], staged: "regression" },
+] satisfies { name: string; cases: FixtureCase[]; staged: string }[];
+
+describe("persisted lifecycle report verdicts", () => {
+  for (const mode of ["paired-revisions", "peer-blocks"] as const) {
+    for (const phase of ["explore", "refactor", "ratchet", undefined] as const) {
+      for (const scenario of scenarios) {
+        it(`${mode} ${phase ?? "omitted phase"} preserves ${scenario.name} through chart re-render`, async () => {
+          await withDirectory(async (root) => {
+            await bundle(root, mode, scenario.cases);
+            const verdict =
+              phase === "explore" || phase === "refactor" ? scenario.staged : "regression";
+            for (const chartUrls of [
+              undefined,
+              { comparison: "https://example.invalid/comparison.svg" },
+            ]) {
+              const report = await generateBundleReport(root, { phase, chartUrls });
+              assert.equal(report.summary.verdict, verdict);
+              assert.equal(
+                JSON.parse(await readFile(join(root, "summary.json"), "utf8")).verdict,
+                verdict,
+              );
+              assert.equal(
+                (await readFile(join(root, "report.md"), "utf8")).trim(),
+                report.markdown,
+              );
+              assert.ok(report.markdown.includes(`**${verdict.toUpperCase()}**`));
+              if (chartUrls) assert.ok(report.markdown.includes(chartUrls.comparison));
+              if (scenario.name === "partial telemetry") {
+                assert.deepEqual(report.summary.cohorts?.uninstrumented.cases, [
+                  "op/missing@serial",
+                ]);
+                assert.ok(
+                  report.summary.warnings.some((w) => w.includes("Missing execution telemetry")),
+                );
+              }
+              if (scenario.name === "missing telemetry") {
+                assert.equal(report.summary.cohorts, undefined);
+                assert.ok(
+                  report.summary.warnings.some((w) => w.includes("Expected execution telemetry")),
+                );
+              }
+            }
+          });
+        });
+      }
+    }
+  }
+
+  it("retains conventional regressions without telemetry declarations", async () => {
+    await withDirectory(async (root) => {
+      await bundle(root, "paired-revisions", [{ name: "ordinary", ratio: 1.2 }], false);
+      assert.equal(
+        (await generateBundleReport(root, { phase: "explore" })).summary.verdict,
+        "regression",
+      );
+    });
+  });
+
+  it("keeps correctness failures blocking during staged evaluation", async () => {
+    await withDirectory(async (root) => {
+      await bundle(root, "paired-revisions", [{ name: "clean", ratio: 1, aux: { fallback: 1 } }]);
+      const path = join(root, "samples.jsonl");
+      await writeFile(
+        path,
+        (await readFile(path, "utf8")).replace('"verified":true', '"verified":false'),
+      );
+      await assert.rejects(() => generateBundleReport(root, { phase: "explore" }));
+    });
+  });
+});
+
+describe("continuous lifecycle verdict persistence", () => {
+  for (const phase of ["explore", "refactor", "ratchet"] as Phase[]) {
+    for (const scenario of scenarios) {
+      it(`${phase} publishes ${scenario.name} with a stable chart verdict using mocked GitHub`, async () => {
+        await withDirectory(async (root) => {
+          const shardsDir = join(root, "shard");
+          const manifest = await bundle(shardsDir, "paired-revisions", scenario.cases);
+          const preparedDir = join(root, "prepared");
+          await put(
+            preparedDir,
+            "prepared.json",
+            JSON.stringify({
+              phase,
+              cases: manifest.cases,
+              shardCount: 1,
+              builds: manifest.builds,
+            }),
+          );
+          const keys = [
+            "GITHUB_TOKEN",
+            "GITHUB_REPOSITORY",
+            "GITHUB_STEP_SUMMARY",
+            "FOUNDRY_SHARD_PREFIX",
+          ];
+          const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+          const requests: { path: string; body: Record<string, unknown> }[] = [];
+          const record = (path: string, data: unknown) => async (body: Record<string, unknown>) => {
+            requests.push({ path, body });
+            return { data };
+          };
+          const octokit = {
+            rest: {
+              git: {
+                listMatchingRefs: record("/git/matching-refs", []),
+                createTree: record("/git/trees", { sha: "c".repeat(40) }),
+                createCommit: record("/git/commits", { sha: "c".repeat(40) }),
+                createRef: record("/git/refs", {}),
+              },
+              checks: { create: record("/check-runs", {}) },
+            },
+          } as unknown as OctokitClient;
+          process.env.GITHUB_TOKEN = "mock-token";
+          process.env.GITHUB_REPOSITORY = "o/r";
+          process.env.GITHUB_STEP_SUMMARY = join(root, "step-summary.md");
+          delete process.env.FOUNDRY_SHARD_PREFIX;
+          try {
+            const outDir = join(root, "report");
+            const result = await publishContinuousPr({
+              preparedDir,
+              shardsDir,
+              outDir,
+              sha: manifest.builds.current!.commit,
+              publish: true,
+              octokit,
+            });
+            const verdict = phase === "ratchet" ? "regression" : scenario.staged;
+            assert.equal(result.verdict, verdict);
+            assert.equal(
+              JSON.parse(await readFile(join(outDir, "summary.json"), "utf8")).verdict,
+              verdict,
+            );
+            const markdown = await readFile(join(outDir, "report.md"), "utf8");
+            assert.ok(markdown.includes("https://raw.githubusercontent.com/o/r/"));
+            assert.ok(markdown.includes(`**${verdict.toUpperCase()}**`));
+            assert.equal(await readFile(process.env.GITHUB_STEP_SUMMARY!, "utf8"), markdown);
+            const check = requests.find((request) => request.path.endsWith("/check-runs"));
+            assert.equal(check?.body.conclusion, verdict === "pass" ? "success" : "failure");
+          } finally {
+            for (const [key, value] of Object.entries(previous)) {
+              if (value === undefined) delete process.env[key];
+              else process.env[key] = value;
+            }
+          }
+        });
+      });
+    }
+  }
 });

@@ -115,10 +115,10 @@ export function globToRegExp(glob: string): RegExp {
     if (c === "*") {
       if (glob[i + 1] === "*") {
         if (glob[i + 2] === "/") {
-          out += "(?:.*/)?";
+          out += "(?:[\\s\\S]*/)?";
           i += 2;
         } else {
-          out += ".*";
+          out += "[\\s\\S]*";
           i += 1;
         }
       } else {

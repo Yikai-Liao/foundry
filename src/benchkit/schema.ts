@@ -382,6 +382,11 @@ export const cohortSummarySchema = z.strictObject({
     hook_tax_regressions: z.array(nonempty),
     max_fallback_tax: z.number().min(0).max(1),
   }),
+  uninstrumented: z.strictObject({
+    count: nonnegInt,
+    total: positiveInt,
+    cases: z.array(nonempty),
+  }),
   telemetry: z.array(nonempty),
 });
 

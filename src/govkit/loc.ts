@@ -196,19 +196,6 @@ export async function computeCoreCodeDelta(
 ): Promise<CodeDeltaReport> {
   const policy = loadPolicy(repoRoot);
   const langEntries = Object.entries(policy.code.languages);
-  if (!policy.code.core.length && !langEntries.length) {
-    return {
-      baseline_loc: 0,
-      current_loc: 0,
-      added: 0,
-      removed: 0,
-      net: 0,
-      subsystems: {},
-      uncounted_baseline_loc: 0,
-      uncounted_current_loc: 0,
-      files: [],
-    };
-  }
   if (lang && langEntries.length > 0 && !policy.code.languages[lang]) {
     throw new Error(
       `Unknown code language "${lang}"; configured: ${Object.keys(policy.code.languages).join(", ")}`,
