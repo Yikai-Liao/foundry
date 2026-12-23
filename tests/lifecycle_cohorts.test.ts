@@ -150,6 +150,38 @@ reason = "Small fixture budget"
     });
   });
 
+  it("limits catalog identifiers to complete benchmark names", async () => {
+    await withDirectory(async (root) => {
+      await repository(
+        root,
+        '[code]\ncore = ["src/**"]\n[code.anti_specialization]\nforbid_bench_identifiers = true\n',
+        {
+          "catalog.toml": `[project]
+id = "v16-py315"
+[[implementations]]
+id = "v16"
+[[axes]]
+name = "Scalar"
+[[operations]]
+id = "zero_tax_lifecycle"
+label = "Zero Tax Lifecycle"
+`,
+          "src/core.ts": "export const v16 = { Zero: 1, Lifecycle: 2, Scalar: 3 };\n",
+        },
+      );
+      assert.equal((await checkRepositoryGovernance(root)).ok, true);
+      for (const term of ["zero_tax_lifecycle", "v16-py315", "Zero Tax Lifecycle"]) {
+        await put(root, "src/core.ts", `export const marker = ${JSON.stringify(term)};\n`);
+        const report = await checkRepositoryGovernance(root);
+        assert.equal(report.ok, false, term);
+        assert.ok(
+          report.diagnostics.some((diagnostic) => diagnostic.includes(`"${term}"`)),
+          term,
+        );
+      }
+    });
+  });
+
   for (const phase of ["explore", "refactor"] as const) {
     it(`enforces catalog identifiers and explicit terms in ${phase}`, async () => {
       await withDirectory(async (root) => {

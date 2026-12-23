@@ -296,16 +296,15 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
   ];
   const advisories: string[] = [];
   const benchmarkIdentifiers = new Set<string>();
-  const collectIdentifiers = (value: unknown): void => {
+  const collectIdentifiers = (value: unknown, catalogRoot = false): void => {
     if (Array.isArray(value)) {
       for (const entry of value) collectIdentifiers(entry);
     } else if (value && typeof value === "object") {
       for (const [key, entry] of Object.entries(value)) {
+        if (catalogRoot && (key === "implementations" || key === "axes")) continue;
         if (["id", "name", "label"].includes(key) && typeof entry === "string") {
-          benchmarkIdentifiers.add(entry);
-          for (const part of entry.split(/[^A-Za-z0-9_]+/).filter(Boolean)) {
-            benchmarkIdentifiers.add(part);
-          }
+          const identifier = entry.trim();
+          if (identifier) benchmarkIdentifiers.add(identifier);
         }
         collectIdentifiers(entry);
       }
@@ -316,7 +315,7 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
       const st = await lstat(join(repoRoot, catalogPath)).catch(() => null);
       if (!st?.isFile()) continue;
       try {
-        collectIdentifiers(parseToml(await readFile(join(repoRoot, catalogPath), "utf8")));
+        collectIdentifiers(parseToml(await readFile(join(repoRoot, catalogPath), "utf8")), true);
       } catch (error) {
         diagnostics.push(
           `${catalogPath}:1:1 [anti-specialization] Cannot read catalog identifiers (${String(error)})`,
