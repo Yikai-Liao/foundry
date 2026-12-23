@@ -94,7 +94,7 @@ export async function scaffoldRepository(opts: BootstrapOptions): Promise<{
         type: "module",
         scripts: { tools: "foundry", check: "foundry check" },
         devDependencies: { "@yikai/foundry": `github:${owner}/foundry#main` },
-        packageManager: "bun@1.4.5",
+        packageManager: "bun@1.5.0",
       },
       null,
       2,

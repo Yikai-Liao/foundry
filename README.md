@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/Yikai-Liao/foundry/actions/workflows/ci.yml"><img src="https://github.com/Yikai-Liao/foundry/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/Yikai-Liao/foundry/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-BSD--2--Clause-blue.svg" alt="License: BSD-2-Clause"></a>
-  <img src="https://img.shields.io/badge/runtime-Bun%201.4-f9f1e1.svg" alt="Bun 1.4">
+  <img src="https://img.shields.io/badge/runtime-Bun%201.5-f9f1e1.svg" alt="Bun 1.5">
 </p>
 
 ## Why Foundry
@@ -38,7 +38,7 @@ Add Foundry to a repository's `package.json`:
   "devDependencies": {
     "@yikai/foundry": "github:Yikai-Liao/foundry#main"
   },
-  "packageManager": "bun@1.4.5"
+  "packageManager": "bun@1.5.0"
 }
 ```
 
