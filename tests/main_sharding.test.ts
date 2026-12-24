@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -41,6 +41,42 @@ before(async () => {
   const plan = loadConfigFile(join(repo, "bench/plans/local.toml"), planSchema);
   plan.warm_ms = 1;
   plan.sample_ms = 1;
+  const mockCase = {
+    id: `${catalog.operations[0]!.id}@serial`,
+    operation: catalog.operations[0]!.id,
+    axes: {},
+    work_units: 1,
+    unit: "bytes",
+    columns: [
+      `${catalog.project.primary}/serial`,
+      `${catalog.implementations.find((implementation) => implementation.role === "reference")!.id}/serial`,
+    ],
+  };
+  const mockWorker = join(root, "mock-worker");
+  await writeFile(
+    mockWorker,
+    [
+      "#!/usr/bin/env bun",
+      'import { createInterface } from "node:readline";',
+      'import { chmod, writeFile } from "node:fs/promises";',
+      `const cases = [${JSON.stringify(mockCase)}];`,
+      "const out = process.env.FOUNDRY_OUT_BIN;",
+      'if (out) { const source = await Bun.file(process.argv[1]).text(); await writeFile(out, source); await writeFile(process.cwd() + "/worker", source); await chmod(out, 0o755); await chmod(process.cwd() + "/worker", 0o755); process.exit(0); }',
+      "for await (const line of createInterface({ input: process.stdin })) {",
+      "  const p = JSON.parse(line);",
+      '  const r = p.action === "info" ? { language: "cpp", compiler: "mock", flags: "", isa: "generic" } :',
+      '    p.action === "list" ? { cases } : p.action === "prepare" ? { id: p.case_id, work_units: 1, ready: true } :',
+      '    { elapsed_ns: 100000, batch: p.batch, work_units_per_call: 1, digest: "0123456789abcdef0123456789abcdef", verified: true, aux: {} };',
+      "  console.log(JSON.stringify(r));",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  await chmod(mockWorker, 0o755);
+  catalog.build.type = "custom";
+  catalog.build.custom_build_cmd = [mockWorker];
+  catalog.build.worker_args = [];
+  catalog.build.worker_relpath = "worker";
   prepared = join(root, "prepared");
   await prepareContinuousMain({
     repoRoot: repo,
