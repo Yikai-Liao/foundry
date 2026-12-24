@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
-import { chmod, cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { chmod, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getOctokit } from "@actions/github";
-import { discoverShardBundles, mergeShardBundles } from "./bundle.ts";
+import { discoverShardBundles, mergeShardBundles, readRunBundle } from "./bundle.ts";
 import {
   type OctokitClient,
   publishBenchmarkImages,
@@ -13,14 +15,16 @@ import {
 } from "./github.ts";
 import { diagnostic } from "./process.ts";
 import { generateBundleReport } from "./report.ts";
-import { queryWorkerInventory, runPairedRevisions } from "./runner.ts";
+import { queryWorkerInventory, runPairedRevisions, runPeerBlocks } from "./runner.ts";
 import {
   type BuildProvenance,
   type Catalog,
   catalogSchema,
   type Plan,
   planSchema,
+  preparedMainSchema,
   type RunManifest,
+  resolveShardCount,
   selectPlanCases,
   shardCases,
   type WorkerCaseDescriptor,
@@ -172,6 +176,206 @@ export async function runContinuousMeasure(params: {
     shard: { index, count, all_cases: allCases.map((c) => c.id) },
   });
   return { shard: params.shardSpec, measured: subset.length };
+}
+
+export async function prepareContinuousMain(params: {
+  repoRoot: string;
+  catalog: Catalog;
+  plan: Plan;
+  outDir: string;
+  blocks: number;
+  filterRegex?: string;
+  buildCacheRoot: string;
+  codeDelta?: RunManifest["code_delta"];
+  phase: "explore" | "refactor" | "ratchet";
+}): Promise<{
+  kind: "ready" | "empty";
+  project: string;
+  shards: number;
+  matrix: { include: { shard: string; artifact: string }[] };
+}> {
+  const workerPath = join(params.outDir, "bin/current/worker");
+  const built = await buildWorkerExecutable(
+    params.repoRoot,
+    params.catalog,
+    params.buildCacheRoot,
+    workerPath,
+  );
+  const inventory = await queryWorkerInventory(workerPath, params.catalog.build.worker_args);
+  const cases = selectPlanCases(inventory.cases, params.plan, params.filterRegex);
+  const shardCount = resolveShardCount(cases.length, params.plan.shards);
+  if (!cases.length) {
+    await Promise.all([
+      rm(join(params.outDir, "prepared-main.json"), { force: true }),
+      rm(join(params.outDir, "bin"), { recursive: true, force: true }),
+      rm(join(params.outDir, "bin.tar"), { force: true }),
+    ]);
+    return {
+      kind: "empty",
+      project: params.catalog.project.id,
+      shards: 0,
+      matrix: { include: [] },
+    };
+  }
+  const head = await resolveCommitMeta(params.repoRoot, "HEAD", true);
+  const dirty = await isGitDirty(params.repoRoot);
+  const build = createBuildProvenance({
+    commit: head.sha,
+    commit_time: head.time,
+    dirty,
+    sourceSha256: built.sourceSha256,
+    binarySha256: built.binarySha256,
+    compiler: inventory.info.compiler,
+    flags: inventory.info.flags,
+    isa: inventory.info.isa,
+  });
+  await writeFile(
+    join(params.outDir, "prepared-main.json"),
+    `${JSON.stringify(
+      {
+        schema: "benchkit.prepared-main.v1",
+        catalog: params.catalog,
+        project: params.catalog.project,
+        plan: params.plan,
+        cases,
+        shardCount,
+        blocks: params.blocks,
+        phase: params.phase,
+        build,
+        codeDelta: params.codeDelta,
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  return {
+    kind: "ready",
+    project: params.catalog.project.id,
+    shards: shardCount,
+    matrix: {
+      include: Array.from({ length: shardCount }, (_, i) => ({
+        shard: `${i + 1}/${shardCount}`,
+        artifact: `main-shard-${i + 1}`,
+      })),
+    },
+  };
+}
+
+export async function runContinuousMainMeasure(params: {
+  preparedDir: string;
+  shardSpec: string;
+  outDir: string;
+  requireAslrOff?: boolean;
+}): Promise<{ shard: string; measured: number }> {
+  const prep = preparedMainSchema.parse(
+    JSON.parse(await readFile(join(params.preparedDir, "prepared-main.json"), "utf8")),
+  );
+  const [index, count] = params.shardSpec.split("/").map(Number);
+  const catalog = catalogSchema.parse(prep.catalog);
+  const plan = planSchema.parse(prep.plan);
+  const allCases = prep.cases as WorkerCaseDescriptor[];
+  if (count !== prep.shardCount) throw new Error("Shard count does not match prepared-main.json");
+  const subset = shardCases(allCases, index, count);
+  const workerPath = join(params.outDir, "bin/current/worker");
+  await mkdir(join(params.outDir, "bin/current"), { recursive: true });
+  await cp(join(params.preparedDir, "bin/current"), join(params.outDir, "bin/current"), {
+    recursive: true,
+  });
+  await chmod(workerPath, 0o755);
+  const actualSha = createHash("sha256")
+    .update(await readFile(workerPath))
+    .digest("hex");
+  if (actualSha !== prep.build.binary_sha256) {
+    throw new Error(
+      "Prepared worker binary SHA-256 mismatch: expected " +
+        prep.build.binary_sha256 +
+        ", got " +
+        actualSha,
+    );
+  }
+  const manifest = await runPeerBlocks({
+    outDir: params.outDir,
+    catalog,
+    plan,
+    cases: subset,
+    workerPath,
+    build: prep.build,
+    blocksCount: prep.blocks,
+    requireAslrOff: params.requireAslrOff,
+    codeDelta: prep.codeDelta as RunManifest["code_delta"],
+    shard: { index, count, all_cases: allCases.map((c) => c.id) },
+  });
+  return { shard: params.shardSpec, measured: manifest.cases.length };
+}
+
+export async function mergeContinuousMain(params: {
+  preparedDir: string;
+  shardsDir: string;
+  outDir: string;
+  shardPrefix?: string;
+}): Promise<{ measured: number; verdict: string }> {
+  const prep = preparedMainSchema.parse(
+    JSON.parse(await readFile(join(params.preparedDir, "prepared-main.json"), "utf8")),
+  );
+  const direct = await readdir(params.shardsDir, { withFileTypes: true });
+  const shardDirs = direct
+    .filter(
+      (e) => e.isDirectory() && (!params.shardPrefix || e.name.startsWith(params.shardPrefix)),
+    )
+    .map((e) => join(params.shardsDir, e.name))
+    .filter((d) => existsSync(join(d, "manifest.json")))
+    .sort();
+  if (
+    !params.shardPrefix &&
+    !shardDirs.length &&
+    existsSync(join(params.shardsDir, "manifest.json"))
+  )
+    shardDirs.push(params.shardsDir);
+  const expectedCases = prep.cases.map((c: WorkerCaseDescriptor) => c.id);
+  const expectedByIndex = new Set<number>();
+  for (const dir of shardDirs) {
+    const { manifest } = await readRunBundle(dir);
+    if (manifest.mode !== "peer-blocks") {
+      throw new Error(`Shard ${dir} has invalid mode ${manifest.mode}`);
+    }
+    if (manifest.project.id !== prep.project.id) {
+      throw new Error(`Shard ${dir} project does not match prepared-main.json`);
+    }
+    if (manifest.plan.name !== prep.plan.name || manifest.plan.pairs_or_blocks !== prep.blocks) {
+      throw new Error(`Shard ${dir} plan or block count does not match prepared-main.json`);
+    }
+    if (
+      !manifest.shard ||
+      manifest.shard.count !== prep.shardCount ||
+      manifest.shard.index < 1 ||
+      manifest.shard.index > prep.shardCount
+    ) {
+      throw new Error(`Shard ${dir} has invalid shard index/count`);
+    }
+    if (expectedByIndex.has(manifest.shard.index))
+      throw new Error(`Duplicate shard index ${manifest.shard.index}`);
+    if (JSON.stringify(manifest.shard.all_cases) !== JSON.stringify(expectedCases)) {
+      throw new Error(`Shard ${dir} all_cases does not match prepared-main.json`);
+    }
+    if (manifest.builds.current?.binary_sha256 !== prep.build.binary_sha256) {
+      throw new Error(`Shard ${dir} binary provenance does not match prepared-main.json`);
+    }
+    const expected = shardCases(prep.cases, manifest.shard.index, prep.shardCount).map((c) => c.id);
+    if (JSON.stringify(manifest.cases.map((c) => c.id)) !== JSON.stringify(expected)) {
+      throw new Error(`Shard ${dir} cases do not match deterministic shard assignment`);
+    }
+    expectedByIndex.add(manifest.shard.index);
+  }
+  for (let index = 1; index <= prep.shardCount; index++) {
+    if (!expectedByIndex.has(index)) throw new Error(`Missing shard index ${index}`);
+  }
+  await mergeShardBundles(shardDirs, params.outDir, {
+    shardCount: prep.shardCount,
+    caseIds: expectedCases,
+    builds: { current: prep.build },
+  });
+  const report = await generateBundleReport(params.outDir, { phase: prep.phase });
+  return { measured: report.summary.measured, verdict: report.summary.verdict };
 }
 
 export async function publishContinuousPr(params: {
