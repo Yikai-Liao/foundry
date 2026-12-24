@@ -5,7 +5,14 @@ import { existsSync } from "node:fs";
 import { lstat, readdir, readFile, readlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SgNode } from "@ast-grep/napi";
-import { detectAstLang, findCommentNodes, isCommentKind, parseSourceAst } from "./ast.ts";
+import { parse as parseToml } from "smol-toml";
+import {
+  detectAstLang,
+  extractProductionLines,
+  findCommentNodes,
+  isCommentKind,
+  parseSourceAst,
+} from "./ast.ts";
 import { checkBoundariesForFile, checkTypeScriptCycles, syntaxNoComments } from "./imports.ts";
 import { loadPolicy, matchesAnyGlob, type Policy } from "./policy.ts";
 
@@ -267,6 +274,8 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
   ok: boolean;
   checkedFiles: number;
   diagnostics: string[];
+  advisories: string[];
+  uncountedProdLoc: number;
 }> {
   const policy = loadPolicy(repoRoot);
   const paths = [
@@ -285,9 +294,54 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
     ...(await checkDirectoryAllowlists(repoRoot, policy)),
     ...(await checkToolchainPins(repoRoot, paths, policy)),
   ];
+  const advisories: string[] = [];
+  const benchmarkIdentifiers = new Set<string>();
+  const collectIdentifiers = (value: unknown, catalogRoot = false): void => {
+    if (Array.isArray(value)) {
+      for (const entry of value) collectIdentifiers(entry);
+    } else if (value && typeof value === "object") {
+      for (const [key, entry] of Object.entries(value)) {
+        if (catalogRoot && (key === "implementations" || key === "axes")) continue;
+        if (["id", "name", "label"].includes(key) && typeof entry === "string") {
+          const identifier = entry.trim();
+          if (identifier) benchmarkIdentifiers.add(identifier);
+        }
+        collectIdentifiers(entry);
+      }
+    }
+  };
+  if (policy.code.anti_specialization?.forbid_bench_identifiers) {
+    for (const catalogPath of paths.filter((p) => /(?:^|\/)catalog\.toml$/.test(p))) {
+      const st = await lstat(join(repoRoot, catalogPath)).catch(() => null);
+      if (!st?.isFile()) continue;
+      try {
+        collectIdentifiers(parseToml(await readFile(join(repoRoot, catalogPath), "utf8")), true);
+      } catch (error) {
+        diagnostics.push(
+          `${catalogPath}:1:1 [anti-specialization] Cannot read catalog identifiers (${String(error)})`,
+        );
+      }
+    }
+  }
+  const antiTerms = [
+    ...(policy.code.anti_specialization?.forbidden_terms ?? []),
+    ...(policy.code.anti_specialization?.forbid_bench_identifiers ? [...benchmarkIdentifiers] : []),
+  ];
+  const antiPatterns = antiTerms.map(
+    (term) =>
+      [
+        term,
+        new RegExp(
+          `(?<![A-Za-z0-9_])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`,
+          "i",
+        ),
+      ] as const,
+  );
 
   const tsSources = new Map<string, string>();
   let checkedFiles = 0;
+  let uncountedProdLoc = 0;
+  let currentLegacyLoc = 0;
   await Promise.all(
     paths.map(async (relPath) => {
       const fullPath = join(repoRoot, relPath);
@@ -296,6 +350,41 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
       const source = await readFile(fullPath, "utf8").catch(() => null);
       if (source === null) return;
       checkedFiles++;
+      const isTopLevelCore =
+        matchesAnyGlob(relPath, policy.code.core) && !matchesAnyGlob(relPath, policy.code.exclude);
+      const isLanguageCore = Object.values(policy.code.languages).some(
+        (scope) => matchesAnyGlob(relPath, scope.core) && !matchesAnyGlob(relPath, scope.exclude),
+      );
+      const isCore = isTopLevelCore || isLanguageCore;
+      const productionLoc = detectAstLang(relPath)
+        ? extractProductionLines(relPath, source).length
+        : 0;
+      if (!isCore && !matchesAnyGlob(relPath, policy.code.exclude)) {
+        uncountedProdLoc += productionLoc;
+      }
+      if (policy.code.legacy && matchesAnyGlob(relPath, policy.code.legacy.globs)) {
+        currentLegacyLoc += productionLoc;
+      }
+      if (isCore && antiPatterns.length > 0) {
+        for (const [term, pattern] of antiPatterns) {
+          if (pattern.test(source)) {
+            diagnostics.push(
+              `${relPath}:1:1 [anti-specialization] Forbidden benchmark-specific term "${term}" in code.core`,
+            );
+          }
+        }
+      }
+      if (policy.phase !== "ratchet") {
+        for (const rule of policy.max_loc) {
+          if (!matchesAnyGlob(relPath, rule.files)) continue;
+          const prodLoc = extractProductionLines(relPath, source).length;
+          if (prodLoc > rule.max_lines) {
+            advisories.push(
+              `${relPath}:1:1 [${rule.name}] advisory SLOC ${prodLoc} exceeds max ${rule.max_lines} (${rule.reason})`,
+            );
+          }
+        }
+      }
       if (
         policy.license &&
         matchesAnyGlob(relPath, policy.license.include) &&
@@ -315,7 +404,46 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
       diagnostics.push(...checkBoundariesForFile(relPath, source, policy));
     }),
   );
+  if (policy.phase === "refactor" && policy.code.legacy?.globs.length) {
+    const baselineLegacy = execFileSync("git", ["ls-tree", "-r", "-z", "HEAD"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    })
+      .split("\0")
+      .filter(Boolean)
+      .flatMap((entry) => {
+        const tab = entry.indexOf("\t");
+        const meta = entry.slice(0, tab);
+        const path = entry.slice(tab + 1);
+        return meta?.startsWith("100") && path && matchesAnyGlob(path, policy.code.legacy!.globs)
+          ? [path]
+          : [];
+      });
+    const currentCount = currentLegacyLoc;
+    let baselineCount = 0;
+    for (const path of baselineLegacy) {
+      const source = execFileSync("git", ["show", `HEAD:${path}`], {
+        cwd: repoRoot,
+        encoding: "utf8",
+      });
+      baselineCount += extractProductionLines(path, source).length;
+    }
+    if (currentCount > baselineCount)
+      diagnostics.push(
+        `[legacy-monotonicity] Legacy production SLOC grew from ${baselineCount} to ${currentCount}`,
+      );
+    if (policy.code.legacy.max_lines !== undefined && currentCount > policy.code.legacy.max_lines)
+      diagnostics.push(
+        `[legacy-budget] Legacy production SLOC ${currentCount} exceeds max ${policy.code.legacy.max_lines}`,
+      );
+  }
   diagnostics.push(...checkTypeScriptCycles(tsSources));
   const sorted = [...new Set(diagnostics)].sort();
-  return { ok: sorted.length === 0, checkedFiles, diagnostics: sorted };
+  return {
+    ok: sorted.length === 0,
+    checkedFiles,
+    uncountedProdLoc,
+    diagnostics: sorted,
+    advisories: [...new Set(advisories)].sort(),
+  };
 }

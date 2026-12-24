@@ -29,6 +29,14 @@ Every benchmark worker (`sdk/cpp/benchkit.hpp`, `sdk/rust/benchkit.rs`, `sdk/go/
    - `paired-revisions`: exact binomial >= 99% two-sided confidence interval on `current_ns / baseline_ns` (normal approximation above `n = 500`); alerts require the entire interval to clear the `±5%` deadzone (`high < 0.95` faster, `low > 1.05` slower).
    - `peer-blocks`: shuffled multi-implementation blocks with two primary calls (`primary` and `primary-aa`) bounding per-run A/A noise.
 
+## Lifecycle governance and benchmark cohorts
+
+Policies may set `phase = "explore"`, `"refactor"`, or `"ratchet"`. Omitted phase defaults to `ratchet`. Explore and refactor retain exact SLOC measurements as advisory telemetry, while ratchet keeps SLOC ceilings blocking. Both `foundry check` (`uncountedProdLoc`) and `foundry code` report production lines outside `code.core` and `code.exclude`, including when the core scope is empty. Anti-specialization controls scan core files in every phase, respect exclusions, and parse identifiers from catalog TOML files. Refactor policies may enforce monotonic legacy production SLOC and an absolute legacy budget against `HEAD`, accounting for deleted and newly added files.
+
+Benchmark reports may include an additive `cohorts` field. Execution-tier or activity telemetry partitions instrumented cases into Active and Fallback cohorts. When any case is instrumented, cases without telemetry are listed separately under `uninstrumented` and produce a warning. Declared execution metrics that are entirely absent also produce a warning. Missing telemetry never grants a fallback exemption.
+
+The ledger reports active coverage and geomean speedup, clean fallback coverage, and fallback hook-tax regressions whose upper speedup bound is below 0.95. For paired comparisons, this upper bound is the reciprocal of the lower CI99 time-ratio bound. Explore and refactor exempt only clean Fallback case regressions. Active case regressions, uninstrumented case regressions, hook-tax regressions, and correctness failures remain blocking. Ratchet and omitted phases retain ordinary regression gates. Reports compute the lifecycle-aware verdict before persisting `summary.json` and `report.md`, including chart URL re-renders.
+
 ## Core Engine Production SLOC
 
 `govkit` (`foundry code` and `max_loc` in `foundry check`) measures **statement-normalized AST Production SLOC**:

@@ -2,6 +2,12 @@
 
 Foundry comprises three isolated TypeScript subsystems under `src/` plus four zero-dependency worker SDKs under `sdk/`.
 
+## Lifecycle and cohort contracts
+
+`policy.toml` supports `phase = "explore" | "refactor" | "ratchet"` and defaults to `ratchet` for existing repositories. Explore and refactor report SLOC ceilings as structured advisories, with full accounting for production files outside `code.core`. Refactor can enforce monotonic legacy paths and anti-specialization terms, including identifiers extracted from benchmark catalogs.
+
+`benchkit.summary.v1` keeps execution-tier telemetry additive through an optional `cohorts` summary. Active and Fallback cases are listed with cohort counts and geomean speedup. Partial telemetry adds an explicit Uninstrumented cohort and warnings, and fully missing declared execution metrics produce a warning. Fallback hook tax uses the upper speedup bound against 0.95x. Lifecycle evaluation exempts only clean Fallback regressions during explore and refactor, retaining Active, uninstrumented, hook-tax, and correctness failures. `generateBundleReport` owns the final persisted verdict through `lifecycle.ts`, with the same phase applied on chart URL re-renders.
+
 ## Knowledge boundaries
 
 | Owner | Complete responsibility | Consumers need to know |

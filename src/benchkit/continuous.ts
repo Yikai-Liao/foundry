@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { getOctokit } from "@actions/github";
 import { discoverShardBundles, mergeShardBundles } from "./bundle.ts";
 import {
+  type OctokitClient,
   publishBenchmarkImages,
   publishCheckRun,
   publishPrComment,
@@ -184,6 +185,7 @@ export async function publishContinuousPr(params: {
   prNumber?: number;
   sha?: string;
   publish: boolean;
+  octokit?: OctokitClient;
 }): Promise<{ verdict: "pass" | "regression" | "neutral"; slower: number }> {
   const token = process.env.GITHUB_TOKEN;
   const repoEnv = process.env.GITHUB_REPOSITORY;
@@ -230,11 +232,12 @@ export async function publishContinuousPr(params: {
       : undefined,
   );
 
-  let { summary, markdown, comparisonSvg } = await generateBundleReport(params.outDir);
+  const phase = prep?.phase as "explore" | "refactor" | "ratchet" | undefined;
+  let { summary, markdown, comparisonSvg } = await generateBundleReport(params.outDir, { phase });
 
   if (params.publish && token && repoEnv && params.sha) {
     const [owner, repo] = repoEnv.split("/") as [string, string];
-    const octokit = getOctokit(token);
+    const octokit = params.octokit ?? getOctokit(token);
     const { displayProject, storageProject } = qualifyProjectLane(summary.project.id, lane);
     let chartUrl: string | undefined;
     try {
@@ -255,6 +258,7 @@ export async function publishContinuousPr(params: {
     }
     if (chartUrl) {
       ({ summary, markdown } = await generateBundleReport(params.outDir, {
+        phase,
         chartUrls: { comparison: chartUrl },
       }));
     }
@@ -279,7 +283,7 @@ export async function publishContinuousPr(params: {
       title:
         summary.verdict === "regression"
           ? `${summary.slower} regression alert(s) detected`
-          : `${summary.measured} cases verified (${summary.faster} faster, 0 regressions)`,
+          : `${summary.measured} cases evaluated (${summary.faster} faster, ${summary.slower} slower, lifecycle gate passed)`,
       summary: markdown,
     });
   }

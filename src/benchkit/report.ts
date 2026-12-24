@@ -3,9 +3,11 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readRunBundle } from "./bundle.ts";
+import { renderLifecycleReport } from "./lifecycle.ts";
 import { formatChange, renderChanges, renderPeers } from "./plot/index.ts";
 import {
   type BlockSample,
+  type CohortSummary,
   type HostProbeSample,
   type PairSample,
   type ResourceSample,
@@ -32,7 +34,7 @@ export interface CasePairedSummary {
   current_ns: number;
   baseline_rate: string;
   current_rate: string;
-  aux: Record<string, { baseline: number; current: number }>;
+  aux: Record<string, { baseline?: number; current: number }>;
   peak_extra_bytes?: number;
 }
 
@@ -84,6 +86,7 @@ export interface BundleSummary {
   trustedChanges: string[];
   pairedCases?: CasePairedSummary[];
   peerColumns?: ColumnBlockSummary[];
+  cohorts?: CohortSummary;
 }
 
 function mdCell(value: unknown): string {
@@ -132,7 +135,7 @@ function collectProbeWarnings(
 
 export async function generateBundleReport(
   bundleDir: string,
-  options: { chartUrls?: { comparison?: string } } = {},
+  options: { chartUrls?: { comparison?: string }; phase?: "explore" | "refactor" | "ratchet" } = {},
 ): Promise<{ summary: BundleSummary; markdown: string; comparisonSvg: string }> {
   const { manifest, records } = await readRunBundle(bundleDir);
   const opMap = new Map(manifest.operations.map((o) => [o.id, o]));
@@ -143,6 +146,7 @@ export async function generateBundleReport(
   const warnings = collectProbeWarnings(manifest.host.warnings, probes);
 
   let summary: BundleSummary;
+  let regressionCases: string[] = [];
   let comparisonSvg = "";
   const mdSections: string[] = [];
 
@@ -216,9 +220,12 @@ export async function generateBundleReport(
 
       const baseAux = summarizeAuxMap(obs.map((o) => o.baseline_aux));
       const currAux = summarizeAuxMap(obs.map((o) => o.current_aux));
-      const aux: Record<string, { baseline: number; current: number }> = {};
+      const aux: CasePairedSummary["aux"] = {};
       for (const k of Object.keys(currAux)) {
-        if (baseAux[k] !== undefined) aux[k] = { baseline: baseAux[k]!, current: currAux[k]! };
+        aux[k] = {
+          ...(baseAux[k] !== undefined ? { baseline: baseAux[k] } : {}),
+          current: currAux[k]!,
+        };
       }
 
       return {
@@ -235,6 +242,7 @@ export async function generateBundleReport(
     });
 
     const slower = pairedCases.filter((c) => c.verdict === "slower");
+    regressionCases = slower.map((c) => c.id);
     const faster = pairedCases.filter((c) => c.verdict === "faster");
     const within = pairedCases.filter((c) => c.verdict === "within noise");
     const gmRatio = geomean(pairedCases.map((c) => c.ratio));
@@ -321,13 +329,6 @@ export async function generateBundleReport(
       majorLabel: "≥15% shift",
     });
 
-    const headlineAlert =
-      slower.length > 0
-        ? `> [!CAUTION]\n> **${slower.length} regression alert(s)** detected outside the 99% exact binomial ±5% deadzone.`
-        : faster.length > 0
-          ? `> [!TIP]\n> **${faster.length} speedup(s)** verified with zero regressions (${within.length} within noise).`
-          : `> [!NOTE]\n> All **${pairedCases.length}** benchmark cases remained within the ±5% noise envelope (\`${formatChange(gmRatio - 1)}\` geomean).`;
-    mdSections.unshift(headlineAlert);
     if (options.chartUrls?.comparison) {
       mdSections.push(`![Benchmark comparison](${options.chartUrls.comparison})`);
     }
@@ -454,6 +455,9 @@ export async function generateBundleReport(
             : (refRow?.verdict_vs_primary ?? "within noise");
       return { primaryRow, verdict };
     });
+    regressionCases = caseVerdicts
+      .filter((c) => c.verdict === "slower")
+      .map((c) => c.primaryRow.case_id);
     const orderedPrimary = [...caseVerdicts].sort(
       (a, b) =>
         Number(b.verdict === "slower") - Number(a.verdict === "slower") ||
@@ -470,7 +474,7 @@ export async function generateBundleReport(
       mode: "peer-blocks",
       project: manifest.project,
       uarch: manifest.host.uarch,
-      verdict: "pass",
+      verdict: regressionCases.length ? "regression" : "pass",
       measured: caseVerdicts.length,
       faster: caseVerdicts.filter((x) => x.verdict === "faster").length,
       slower: caseVerdicts.filter((x) => x.verdict === "slower").length,
@@ -557,6 +561,15 @@ export async function generateBundleReport(
     );
   }
 
+  const lifecycle = renderLifecycleReport(
+    summary,
+    regressionCases,
+    options.phase,
+    manifest.operations,
+  );
+  summary = lifecycle.summary;
+  mdSections.unshift(...lifecycle.headline);
+  mdSections.push(...lifecycle.sections);
   const markdown = mdSections.join("\n\n");
   await writeFile(join(bundleDir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
   await writeFile(join(bundleDir, "report.md"), `${markdown}\n`);

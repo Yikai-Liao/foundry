@@ -194,7 +194,7 @@ export function checkBoundariesForFile(path: string, source: string, policy: Pol
     }
   }
 
-  if (policy.max_loc.some((r) => matchesAnyGlob(path, r.files))) {
+  if (policy.phase === "ratchet" && policy.max_loc.some((r) => matchesAnyGlob(path, r.files))) {
     const prodLoc = extractProductionLines(path, source).length;
     for (const locRule of policy.max_loc) {
       if (!matchesAnyGlob(path, locRule.files)) continue;
