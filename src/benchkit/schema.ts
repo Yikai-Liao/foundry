@@ -501,6 +501,19 @@ export function selectPlanCases(
   );
 }
 
+export function resolveShardCount(caseCount: number, configured?: number): number {
+  if (!Number.isInteger(caseCount) || caseCount < 0) {
+    throw new Error(`Invalid benchmark case count ${caseCount}`);
+  }
+  if (configured !== undefined) {
+    if (!Number.isInteger(configured) || configured < 1) {
+      throw new Error(`Invalid configured shard count ${configured}`);
+    }
+    return Math.min(caseCount, configured);
+  }
+  return Math.min(caseCount, caseCount >= 40 ? 4 : caseCount >= 16 ? 2 : 1);
+}
+
 export function shardCases(
   cases: readonly WorkerCaseDescriptor[],
   index: number,

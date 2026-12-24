@@ -366,6 +366,7 @@ export async function runPeerBlocks(params: {
   cpu?: string;
   requireAslrOff?: boolean;
   codeDelta?: RunManifest["code_delta"];
+  shard?: RunManifest["shard"];
 }): Promise<RunManifest> {
   const cores = selectPhysicalCores(params.cpu, 1);
   const serialCpu = cores.length ? String(cores[0]) : undefined;
@@ -417,6 +418,7 @@ export async function runPeerBlocks(params: {
     host,
     ...(params.codeDelta ? { code_delta: params.codeDelta } : {}),
     trusted_changes: [],
+    ...(params.shard ? { shard: params.shard } : {}),
   };
 
   const appendRecord = await writeBundleHeader(params.outDir, manifest);

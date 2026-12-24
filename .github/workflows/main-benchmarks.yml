@@ -4,46 +4,28 @@ name: Reusable Action-Native Main Anchor Tracking
 on:
   workflow_call:
     inputs:
-      runner:
-        type: string
-        default: "ubuntu-24.04-arm"
-      language:
-        type: string
-        default: ""
-      plan:
-        type: string
-        default: "continuous"
-      python-version:
-        type: string
-        default: ""
-      lane:
-        type: string
-        default: ""
-      namespace:
-        type: string
-        default: ""
-      apt-packages:
-        type: string
-        default: ""
-      blocks:
-        type: number
-        default: 9
-      foundry-ref:
-        type: string
-        default: "main"
+      runner: { type: string, default: "ubuntu-24.04-arm" }
+      language: { type: string, default: "" }
+      plan: { type: string, default: "continuous" }
+      python-version: { type: string, default: "" }
+      lane: { type: string, default: "" }
+      namespace: { type: string, default: "" }
+      apt-packages: { type: string, default: "" }
+      blocks: { type: number, default: 9 }
+      foundry-ref: { type: string, default: "main" }
 
 permissions:
   contents: write
 
 jobs:
-  track-anchors:
+  prepare:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.prepare.outputs.matrix }}
+      ready: ${{ steps.prepare.outputs.ready }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+        with: { fetch-depth: 0, persist-credentials: false }
       - name: Derive deterministic lane key
         id: lane
         env:
@@ -79,96 +61,80 @@ jobs:
           PY
       - name: Install native packages
         if: inputs.apt-packages != ''
-        env:
-          APT_PKGS: ${{ inputs.apt-packages }}
+        env: { APT_PKGS: ${{ inputs.apt-packages }} }
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang pkg-config ccache $APT_PKGS
-      - name: Detect runner CPU fingerprint
-        id: cpu
-        run: |
-          set -euo pipefail
-          arch=$(uname -m)
-          hash_cmd() { sha256sum 2>/dev/null || shasum -a 256; }
-          sig=""
-          if command -v clang >/dev/null 2>&1; then
-            flag="-march=native"
-            case "$arch" in arm64|aarch64) flag="-mcpu=native" ;; esac
-            if cc1=$(clang "$flag" -### -c -x c /dev/null 2>&1) && defs=$(clang "$flag" -E -dM -x c /dev/null 2>/dev/null); then
-              target_tokens=$(printf '%s\n' "$cc1" | grep -oE '"-(target-cpu|tune-cpu|target-feature)" "[^"]*"' | sort || true)
-              if [ -n "$target_tokens" ] || [ -n "$defs" ]; then
-                sig=$({ printf '%s\n' "$target_tokens"; printf '%s\n' "$defs" | sort; } | hash_cmd | cut -c1-12)
-              fi
-            fi
-          fi
-          if [ -z "$sig" ]; then
-            sig=$({ lscpu 2>/dev/null || sysctl -n machdep.cpu.brand_string 2>/dev/null || echo "$arch"; } | hash_cmd | cut -c1-12)
-          fi
-          echo "id=${arch}-${sig}" >> "$GITHUB_OUTPUT"
-      - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@v1.2
-        env:
-          CCACHE_DIR: ${{ runner.temp }}/ccache
-        with:
-          variant: ccache
-          max-size: 1G
-          key: bench-ccache-${{ inputs.runner }}-${{ steps.cpu.outputs.id }}-${{ steps.lane.outputs.cache_key }}-${{ github.repository }}
-          update-package-index: ${{ runner.os == 'Linux' && inputs.apt-packages == '' }}
-      - name: Detect uv Python project
-        id: pyproj
-        run: |
-          if [ -f pyproject.toml ]; then echo "has_uv=true" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.pyproj.outputs.has_uv == 'true'
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-      - name: Provision Python via uv
-        if: steps.pyproj.outputs.has_uv == 'true'
-        env:
-          PY_VER: ${{ inputs.python-version }}
-        run: |
-          if [ -n "$PY_VER" ]; then
-            uv python install "$PY_VER"
-          else
-            uv python install
-          fi
       - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
-        with:
-          foundry-ref: ${{ inputs.foundry-ref }}
-          with-bun: "false"
-      - name: Measure shuffled A/A-controlled blocks against 3rd-party anchors
+        with: { foundry-ref: ${{ inputs.foundry-ref }}, with-bun: "false" }
+      - name: Prepare main shards
+        id: prepare
         env:
           BENCH_LANG: ${{ inputs.language }}
           BENCH_PLAN: ${{ inputs.plan }}
-          FOUNDRY_PYTHON_VERSION: ${{ inputs.python-version }}
-          CC: clang
-          CXX: clang++
-          CCACHE_DIR: ${{ runner.temp }}/ccache
-          CMAKE_C_COMPILER_LAUNCHER: ccache
-          CMAKE_CXX_COMPILER_LAUNCHER: ccache
-          CCACHE_NOHASHDIR: "true"
-          CCACHE_SLOPPINESS: "pch_defines,time_macros,locale"
-          TMPDIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          runner_work="$(dirname "$RUNNER_TEMP")"
-          case "$GITHUB_WORKSPACE" in
-            "$runner_work"/*) export CCACHE_BASEDIR="$runner_work" ;;
-            *) export CCACHE_BASEDIR="$GITHUB_WORKSPACE" ;;
-          esac
           lang_arg=()
           if [ -n "$BENCH_LANG" ]; then lang_arg=(--lang "$BENCH_LANG"); fi
-          foundry compare peers ${lang_arg[@]+"${lang_arg[@]}"} --plan "$BENCH_PLAN" --blocks "${{ inputs.blocks }}" --out bench/results/main-peers
-      - name: Publish anchor-normalized history & preview SVG to benchmark-data
+          result=$(foundry continuous prepare-main "${lang_arg[@]}" --plan "$BENCH_PLAN" --blocks "${{ inputs.blocks }}" --out bench/results/prepared-main)
+          echo "$result"
+          json=$(printf '%s\n' "$result" | tail -n1)
+          printf 'matrix=%s\n' "$(jq -c '.result.matrix' <<<"$json")" >> "$GITHUB_OUTPUT"
+          printf 'ready=%s\n' "$(jq -r '.result.kind' <<<"$json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: main-prepared, path: bench/results/prepared-main, retention-days: 14 }
+
+  measure:
+    needs: prepare
+    if: needs.prepare.outputs.ready == 'ready'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix).include }}
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+        with: { foundry-ref: ${{ inputs.foundry-ref }}, with-bun: "false" }
+      - uses: actions/download-artifact@v4
+        with: { name: main-prepared, path: bench/results/prepared-main }
+      - name: Measure main shard
+        run: |
+          set -euo pipefail
+          foundry continuous measure-main bench/results/prepared-main --shard "${{ matrix.shard }}" --out bench/results/main-shard
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: bench/results/main-shard
+          retention-days: 14
+
+  publish:
+    needs: [prepare, measure]
+    if: always() && needs.prepare.outputs.ready == 'ready' && needs.measure.result == 'success'
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+        with: { foundry-ref: ${{ inputs.foundry-ref }}, with-bun: "false" }
+      - uses: actions/download-artifact@v4
+        with: { name: main-prepared, path: bench/results/prepared-main }
+      - uses: actions/download-artifact@v4
+        with: { pattern: main-shard-*, path: bench/results/main-shards, merge-multiple: false }
+      - name: Merge main shards
+        run: |
+          set -euo pipefail
+          foundry continuous merge-main --prepared bench/results/prepared-main --shards bench/results/main-shards --out bench/results/main-peers
+      - name: Publish anchor-normalized history
         uses: Yikai-Liao/foundry/.github/actions/push-benchmark-data@main
         with:
           bundle-dir: bench/results/main-peers
           namespace: ${{ inputs.namespace }}
-          summary: ${{ steps.lane.outputs.label != '' && format('main {0} anchor tracking', steps.lane.outputs.label) || 'main anchor tracking' }}
+          summary: main anchor tracking
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ steps.lane.outputs.prefix }}main-benchmark-bundle-${{ github.run_id }}-${{ github.run_attempt }}
+          name: main-benchmark-bundle-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             bench/results/main-peers/
             !bench/results/main-peers/bin/**

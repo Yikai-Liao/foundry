@@ -19,6 +19,7 @@ import {
   planSchema,
   publishToHistoryDir,
   queryWorkerInventory,
+  resolveShardCount,
   runPairedRevisions,
   runPeerBlocks,
   selectPlanCases,
@@ -41,6 +42,18 @@ import {
 } from "../src/govkit/index.ts";
 
 describe("benchkit schema, statistics & shard integrity", () => {
+  test("resolveShardCount uses deterministic automatic boundaries and overrides", () => {
+    assert.equal(resolveShardCount(1), 1);
+    assert.equal(resolveShardCount(10), 1);
+    assert.equal(resolveShardCount(15), 1);
+    assert.equal(resolveShardCount(16), 2);
+    assert.equal(resolveShardCount(39), 2);
+    assert.equal(resolveShardCount(40), 4);
+    assert.equal(resolveShardCount(60), 4);
+    assert.equal(resolveShardCount(60, 2), 2);
+    assert.equal(resolveShardCount(60, 8), 8);
+  });
+
   test("case ID formatting and parsing preserves facets and execution", () => {
     const id = formatCaseId("read_dom", ["json", "twitter", "631785"], "t4");
     assert.equal(id, "read_dom/json/twitter/631785@t4");

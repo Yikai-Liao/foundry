@@ -6,6 +6,7 @@ import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Command, InvalidArgumentError } from "commander";
+import { registerMainContinuousCommands } from "./benchkit/continuous-cli.ts";
 import {
   buildRevisionPair,
   buildWorkerExecutable,
@@ -21,6 +22,7 @@ import {
   readGitHubStatus,
   repositoryRoot,
   resolveCommitMeta,
+  resolveShardCount,
   resultDirectory,
   runContinuousMeasure,
   runPairedRevisions,
@@ -400,7 +402,7 @@ export function createProgram(): Command {
         }
         const codeDelta = await computeCoreCodeDelta(root, baseline, "HEAD", false, opts.lang);
         const trustedChanges = detectTrustedFileChanges(root, baseline, "HEAD");
-        const shardCount = Math.min(prep.cases.length, plan.shards ?? 2);
+        const shardCount = resolveShardCount(prep.cases.length, plan.shards);
         await writeFile(
           join(outDir, "prepared.json"),
           `${JSON.stringify(
@@ -428,6 +430,8 @@ export function createProgram(): Command {
         return { kind: "ready", project: catalog.project.id, shards: shardCount, matrix };
       });
     });
+
+  registerMainContinuousCommands(continuous, () => Boolean(program.opts().verbose));
 
   continuous
     .command("measure <preparedDir>")

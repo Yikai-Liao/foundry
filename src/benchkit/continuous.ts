@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
-import { chmod, cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getOctokit } from "@actions/github";
 import { discoverShardBundles, mergeShardBundles } from "./bundle.ts";
@@ -13,7 +14,7 @@ import {
 } from "./github.ts";
 import { diagnostic } from "./process.ts";
 import { generateBundleReport } from "./report.ts";
-import { queryWorkerInventory, runPairedRevisions } from "./runner.ts";
+import { queryWorkerInventory, runPairedRevisions, runPeerBlocks } from "./runner.ts";
 import {
   type BuildProvenance,
   type Catalog,
@@ -21,6 +22,7 @@ import {
   type Plan,
   planSchema,
   type RunManifest,
+  resolveShardCount,
   selectPlanCases,
   shardCases,
   type WorkerCaseDescriptor,
@@ -172,6 +174,137 @@ export async function runContinuousMeasure(params: {
     shard: { index, count, all_cases: allCases.map((c) => c.id) },
   });
   return { shard: params.shardSpec, measured: subset.length };
+}
+
+export async function prepareContinuousMain(params: {
+  repoRoot: string;
+  catalog: Catalog;
+  plan: Plan;
+  outDir: string;
+  blocks: number;
+  filterRegex?: string;
+  buildCacheRoot: string;
+  codeDelta?: RunManifest["code_delta"];
+}): Promise<{
+  kind: "ready" | "empty";
+  project: string;
+  shards: number;
+  matrix: { include: { shard: string; artifact: string }[] };
+}> {
+  const workerPath = join(params.outDir, "bin/current/worker");
+  const built = await buildWorkerExecutable(
+    params.repoRoot,
+    params.catalog,
+    params.buildCacheRoot,
+    workerPath,
+  );
+  const inventory = await queryWorkerInventory(workerPath, params.catalog.build.worker_args);
+  const cases = selectPlanCases(inventory.cases, params.plan, params.filterRegex);
+  const shardCount = resolveShardCount(cases.length, params.plan.shards);
+  if (!cases.length) {
+    return {
+      kind: "empty",
+      project: params.catalog.project.id,
+      shards: 0,
+      matrix: { include: [] },
+    };
+  }
+  const head = await resolveCommitMeta(params.repoRoot, "HEAD", true);
+  const dirty = await isGitDirty(params.repoRoot);
+  const build = createBuildProvenance({
+    commit: head.sha,
+    commit_time: head.time,
+    dirty,
+    sourceSha256: built.sourceSha256,
+    binarySha256: built.binarySha256,
+    compiler: inventory.info.compiler,
+    flags: inventory.info.flags,
+    isa: inventory.info.isa,
+  });
+  await writeFile(
+    join(params.outDir, "prepared-main.json"),
+    `${JSON.stringify(
+      {
+        schema: "benchkit.prepared-main.v1",
+        catalog: params.catalog,
+        plan: params.plan,
+        cases,
+        shardCount,
+        blocks: params.blocks,
+        build,
+        codeDelta: params.codeDelta,
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  return {
+    kind: "ready",
+    project: params.catalog.project.id,
+    shards: shardCount,
+    matrix: {
+      include: Array.from({ length: shardCount }, (_, i) => ({
+        shard: `${i + 1}/${shardCount}`,
+        artifact: `main-shard-${i + 1}`,
+      })),
+    },
+  };
+}
+
+export async function runContinuousMainMeasure(params: {
+  preparedDir: string;
+  shardSpec: string;
+  outDir: string;
+  requireAslrOff?: boolean;
+}): Promise<{ shard: string; measured: number }> {
+  const prep = JSON.parse(await readFile(join(params.preparedDir, "prepared-main.json"), "utf8"));
+  const [index, count] = params.shardSpec.split("/").map(Number);
+  const catalog = catalogSchema.parse(prep.catalog);
+  const plan = planSchema.parse(prep.plan);
+  const allCases = prep.cases as WorkerCaseDescriptor[];
+  const subset = shardCases(allCases, index, count);
+  const workerPath = join(params.outDir, "bin/current/worker");
+  await mkdir(join(params.outDir, "bin/current"), { recursive: true });
+  await cp(join(params.preparedDir, "bin/current"), join(params.outDir, "bin/current"), {
+    recursive: true,
+  });
+  await chmod(workerPath, 0o755);
+  const manifest = await runPeerBlocks({
+    outDir: params.outDir,
+    catalog,
+    plan,
+    cases: subset,
+    workerPath,
+    build: prep.build,
+    blocksCount: prep.blocks,
+    requireAslrOff: params.requireAslrOff,
+    codeDelta: prep.codeDelta as RunManifest["code_delta"],
+    shard: { index, count, all_cases: allCases.map((c) => c.id) },
+  });
+  return { shard: params.shardSpec, measured: manifest.cases.length };
+}
+
+export async function mergeContinuousMain(params: {
+  preparedDir: string;
+  shardsDir: string;
+  outDir: string;
+}): Promise<{ measured: number; verdict: string }> {
+  const prep = JSON.parse(await readFile(join(params.preparedDir, "prepared-main.json"), "utf8"));
+  const direct = await readdir(params.shardsDir, { withFileTypes: true });
+  const shardDirs = direct
+    .filter((e) => e.isDirectory())
+    .map((e) => join(params.shardsDir, e.name))
+    .filter((d) => existsSync(join(d, "manifest.json")))
+    .sort();
+  if (!shardDirs.length && existsSync(join(params.shardsDir, "manifest.json")))
+    shardDirs.push(params.shardsDir);
+  await mergeShardBundles(shardDirs, params.outDir, {
+    shardCount: prep.shardCount,
+    caseIds: (prep.cases as WorkerCaseDescriptor[]).map((c) => c.id),
+    builds: { current: prep.build },
+  });
+  const report = await generateBundleReport(params.outDir);
+  return { measured: report.summary.measured, verdict: report.summary.verdict };
 }
 
 export async function publishContinuousPr(params: {
