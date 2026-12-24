@@ -284,6 +284,21 @@ export const buildProvenanceSchema = z.strictObject({
 
 export type BuildProvenance = z.infer<typeof buildProvenanceSchema>;
 
+export const preparedMainSchema = z.strictObject({
+  schema: z.literal("benchkit.prepared-main.v1"),
+  catalog: catalogSchema,
+  project: catalogSchema.shape.project,
+  plan: planSchema,
+  cases: z.array(workerCaseDescriptorSchema).min(1),
+  shardCount: positiveInt,
+  blocks: positiveInt,
+  phase: z.enum(["explore", "refactor", "ratchet"]),
+  build: buildProvenanceSchema,
+  codeDelta: z.record(z.string(), z.unknown()).optional(),
+});
+
+export type PreparedMain = z.infer<typeof preparedMainSchema>;
+
 export const hostInfoSchema = z.strictObject({
   os: nonempty,
   release: nonempty,

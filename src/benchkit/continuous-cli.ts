@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
-import { computeCoreCodeDelta } from "../govkit/index.ts";
+import { computeCoreCodeDelta, loadPolicy } from "../govkit/index.ts";
 import {
   catalogSchema,
   loadConfigFile,
@@ -56,6 +56,7 @@ export function registerMainContinuousCommands(continuous: Command, verbose: () 
           blocks,
           buildCacheRoot: join(root, "target/foundry-ci-main"),
           codeDelta,
+          phase: loadPolicy(root).phase,
         });
       });
     });
@@ -88,15 +89,19 @@ export function registerMainContinuousCommands(continuous: Command, verbose: () 
     .requiredOption("--prepared <dir>", "prepared-main artifact directory")
     .requiredOption("--shards <dir>", "downloaded shard directories")
     .requiredOption("--out <dir>", "merged output bundle directory")
-    .action(async (opts: { prepared: string; shards: string; out: string }) => {
-      const root = await repositoryRoot();
-      const outDir = resolve(root, opts.out);
-      await runTask(outDir, verbose(), () =>
-        mergeContinuousMain({
-          preparedDir: resolve(root, opts.prepared),
-          shardsDir: resolve(root, opts.shards),
-          outDir,
-        }),
-      );
-    });
+    .option("--shard-prefix <prefix>", "required artifact directory prefix")
+    .action(
+      async (opts: { prepared: string; shards: string; out: string; shardPrefix?: string }) => {
+        const root = await repositoryRoot();
+        const outDir = resolve(root, opts.out);
+        await runTask(outDir, verbose(), () =>
+          mergeContinuousMain({
+            preparedDir: resolve(root, opts.prepared),
+            shardsDir: resolve(root, opts.shards),
+            outDir,
+            shardPrefix: opts.shardPrefix,
+          }),
+        );
+      },
+    );
 }

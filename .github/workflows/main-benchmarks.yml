@@ -1,32 +1,51 @@
 # SPDX-License-Identifier: BSD-2-Clause
 name: Reusable Action-Native Main Anchor Tracking
-
 on:
   workflow_call:
     inputs:
-      runner: { type: string, default: "ubuntu-24.04-arm" }
-      language: { type: string, default: "" }
-      plan: { type: string, default: "continuous" }
-      python-version: { type: string, default: "" }
-      lane: { type: string, default: "" }
-      namespace: { type: string, default: "" }
-      apt-packages: { type: string, default: "" }
-      blocks: { type: number, default: 9 }
-      foundry-ref: { type: string, default: "main" }
-
+      runner:
+        type: string
+        default: ubuntu-24.04-arm
+      language:
+        type: string
+        default: ""
+      plan:
+        type: string
+        default: continuous
+      python-version:
+        type: string
+        default: ""
+      lane:
+        type: string
+        default: ""
+      namespace:
+        type: string
+        default: ""
+      apt-packages:
+        type: string
+        default: ""
+      blocks:
+        type: number
+        default: 9
+      foundry-ref:
+        type: string
+        default: main
 permissions:
   contents: write
-
 jobs:
   prepare:
     runs-on: ${{ inputs.runner }}
     outputs:
       matrix: ${{ steps.prepare.outputs.matrix }}
       ready: ${{ steps.prepare.outputs.ready }}
+      prep_id: ${{ steps.lane.outputs.prep_id }}
+      prepared_artifact: ${{ steps.lane.outputs.prepared_artifact }}
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0, persist-credentials: false }
-      - name: Derive deterministic lane key
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Derive lane and run artifact keys
         id: lane
         env:
           IN_LANE: ${{ inputs.lane }}
@@ -46,87 +65,150 @@ jobs:
           key_tuple = (in_lane, in_ns, in_lang, in_plan, in_py)
           if not any(key_tuple):
               slug = ""
-              label = ""
           else:
               parts = [v for v in key_tuple if v]
-              label = in_lane or "-".join(parts)
-              readable = re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", label)
+              readable = re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", "-".join(parts))
               readable = re.sub(r"[^A-Za-z0-9._-]+", "-", readable)[:40].strip("-")
               digest = hashlib.sha256(json.dumps(key_tuple).encode("utf-8")).hexdigest()[:8]
               slug = f"{readable}-{digest}" if readable else digest
-          print(f"id={slug}")
-          print(f"label={label}")
+          prefix = f"{slug}-" if slug else ""
+          run_id = os.environ.get("GITHUB_RUN_ID", "0")
+          attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+          print(f"prefix={prefix}")
           print(f"cache_key={slug or 'default'}")
-          print(f"prefix={slug + '-' if slug else ''}")
+          print(f"prep_id={prefix}main-prep-{run_id}-{attempt}-")
+          print(f"prepared_artifact={prefix}main-prepared-{run_id}-{attempt}")
           PY
       - name: Install native packages
-        if: inputs.apt-packages != ''
-        env: { APT_PKGS: ${{ inputs.apt-packages }} }
+        if: ${{ inputs.apt-packages != '' }}
+        env:
+          APT_PKGS: ${{ inputs.apt-packages }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang pkg-config ccache $APT_PKGS
+      - name: Detect uv Python project
+        id: pyproj
+        run: |
+          if [ -f pyproject.toml ]; then echo "has_uv=true" >> "$GITHUB_OUTPUT"; fi
+      - if: ${{ steps.pyproj.outputs.has_uv == 'true' }}
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Provision Python via uv
+        if: ${{ steps.pyproj.outputs.has_uv == 'true' }}
+        env:
+          PY_VER: ${{ inputs.python-version }}
+        run: |
+          if [ -n "$PY_VER" ]; then uv python install "$PY_VER"; else uv python install; fi
       - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
-        with: { foundry-ref: ${{ inputs.foundry-ref }}, with-bun: "false" }
+        with:
+          foundry-ref: ${{ inputs.foundry-ref }}
+          with-bun: "false"
       - name: Prepare main shards
         id: prepare
         env:
           BENCH_LANG: ${{ inputs.language }}
           BENCH_PLAN: ${{ inputs.plan }}
+          FOUNDRY_PYTHON_VERSION: ${{ inputs.python-version }}
         run: |
           set -euo pipefail
           lang_arg=()
           if [ -n "$BENCH_LANG" ]; then lang_arg=(--lang "$BENCH_LANG"); fi
           result=$(foundry continuous prepare-main "${lang_arg[@]}" --plan "$BENCH_PLAN" --blocks "${{ inputs.blocks }}" --out bench/results/prepared-main)
-          echo "$result"
           json=$(printf '%s\n' "$result" | tail -n1)
-          printf 'matrix=%s\n' "$(jq -c '.result.matrix' <<<"$json")" >> "$GITHUB_OUTPUT"
-          printf 'ready=%s\n' "$(jq -r '.result.kind' <<<"$json")" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
-        with: { name: main-prepared, path: bench/results/prepared-main, retention-days: 14 }
-
-  measure:
-    needs: prepare
-    if: needs.prepare.outputs.ready == 'ready'
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJson(needs.prepare.outputs.matrix).include }}
-    runs-on: ${{ inputs.runner }}
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0, persist-credentials: false }
-      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
-        with: { foundry-ref: ${{ inputs.foundry-ref }}, with-bun: "false" }
-      - uses: actions/download-artifact@v4
-        with: { name: main-prepared, path: bench/results/prepared-main }
-      - name: Measure main shard
+          echo "ready=$(jq -r '.result.kind' <<<"$json")" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -c '.result.matrix' <<<"$json")" >> "$GITHUB_OUTPUT"
+      - name: Archive prepared binaries
+        if: always()
         run: |
           set -euo pipefail
-          foundry continuous measure-main bench/results/prepared-main --shard "${{ matrix.shard }}" --out bench/results/main-shard
+          if [ -d bench/results/prepared-main/bin ]; then
+            tar -cf bench/results/prepared-main/bin.tar -C bench/results/prepared-main bin
+            rm -rf bench/results/prepared-main/bin
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: bench/results/main-shard
+          name: ${{ steps.lane.outputs.prepared_artifact }}
+          path: bench/results/prepared-main
           retention-days: 14
-
-  publish:
-    needs: [prepare, measure]
-    if: always() && needs.prepare.outputs.ready == 'ready' && needs.measure.result == 'success'
+  measure:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.ready == 'ready' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
     runs-on: ${{ inputs.runner }}
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0, persist-credentials: false }
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install native packages
+        if: ${{ inputs.apt-packages != '' }}
+        env:
+          APT_PKGS: ${{ inputs.apt-packages }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang pkg-config ccache $APT_PKGS
+      - name: Detect uv Python project
+        id: pyproj
+        run: |
+          if [ -f pyproject.toml ]; then echo "has_uv=true" >> "$GITHUB_OUTPUT"; fi
+      - if: ${{ steps.pyproj.outputs.has_uv == 'true' }}
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Provision Python via uv
+        if: ${{ steps.pyproj.outputs.has_uv == 'true' }}
+        env:
+          PY_VER: ${{ inputs.python-version }}
+        run: |
+          if [ -n "$PY_VER" ]; then uv python install "$PY_VER"; else uv python install; fi
       - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
-        with: { foundry-ref: ${{ inputs.foundry-ref }}, with-bun: "false" }
+        with:
+          foundry-ref: ${{ inputs.foundry-ref }}
+          with-bun: "false"
       - uses: actions/download-artifact@v4
-        with: { name: main-prepared, path: bench/results/prepared-main }
+        with:
+          name: ${{ needs.prepare.outputs.prepared_artifact }}
+          path: bench/results/prepared-main
+      - name: Extract prepared binaries
+        run: tar -xf bench/results/prepared-main/bin.tar -C bench/results/prepared-main
+      - name: Measure shard
+        env:
+          FOUNDRY_PYTHON_VERSION: ${{ inputs.python-version }}
+        run: foundry continuous measure-main bench/results/prepared-main --shard "${{ matrix.shard }}" --out bench/results/main-shard
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.prepare.outputs.prep_id }}${{ matrix.artifact }}
+          path: bench/results/main-shard
+          retention-days: 14
+  publish:
+    needs: [prepare, measure]
+    if: ${{ needs.measure.result == 'success' }}
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+        with:
+          foundry-ref: ${{ inputs.foundry-ref }}
+          with-bun: "false"
       - uses: actions/download-artifact@v4
-        with: { pattern: main-shard-*, path: bench/results/main-shards, merge-multiple: false }
+        with:
+          name: ${{ needs.prepare.outputs.prepared_artifact }}
+          path: bench/results/prepared-main
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ needs.prepare.outputs.prep_id }}*
+          path: bench/results/main-shards
+          merge-multiple: false
       - name: Merge main shards
         run: |
-          set -euo pipefail
-          foundry continuous merge-main --prepared bench/results/prepared-main --shards bench/results/main-shards --out bench/results/main-peers
-      - name: Publish anchor-normalized history
-        uses: Yikai-Liao/foundry/.github/actions/push-benchmark-data@main
+          foundry continuous merge-main --prepared bench/results/prepared-main --shards bench/results/main-shards --shard-prefix "${{ needs.prepare.outputs.prep_id }}" --out bench/results/main-peers
+      - uses: Yikai-Liao/foundry/.github/actions/push-benchmark-data@main
         with:
           bundle-dir: bench/results/main-peers
           namespace: ${{ inputs.namespace }}
@@ -134,8 +216,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: main-benchmark-bundle-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            bench/results/main-peers/
-            !bench/results/main-peers/bin/**
+          name: ${{ needs.prepare.outputs.prep_id }}main-benchmark-bundle
+          path: bench/results/main-peers
           retention-days: 14
