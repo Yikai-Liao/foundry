@@ -17,7 +17,9 @@ Order the page by decision value, not by what is easiest to extract:
 4. State what was verified, what was not verified, and what needs the user's decision.
 5. Put source-level evidence and audit details later.
 
-On a PR page, commit subjects, SHAs, raw file counts, and line totals are evidence. They rarely explain user impact. Keep commit history collapsed and near the end. Do not promote commit messages into the main explanation or use them as a substitute for design intent.
+On a PR page, commit subjects, SHAs, raw file counts, and line totals are evidence. They rarely explain user impact. Keep commit history collapsed and near the end. Do not promote commit messages or line totals into the main explanation or use them as a substitute for design intent.
+
+Before rendering a PR page, provide a human brief with two to four concrete before/after mechanisms, each tied to a caller, reviewer, or repository consequence. Include one representative input-to-output walkthrough, passed checks, and important uncovered behavior. If a claim or rationale is not supported by the diff, tests, or an author-provided explanation, label it unknown. Keep the first-screen metrics to outcomes that help the reader judge scope or behavior, and name the unit and denominator when counts can be mistaken for unique items.
 
 ## Write explanations with evidence
 
@@ -31,7 +33,7 @@ On a PR page, commit subjects, SHAs, raw file counts, and line totals are eviden
 
 Use Dockit's renderer for responsive layout, fonts, themes, SVG, escaping, and offline output. Do not add per-report CSS, load fonts from external services, or hand-build a second page template. If typography or layout is wrong across reports, fix the renderer and its tests. If the content order or explanation is wrong, fix this skill or the supplied brief.
 
-Keep pages comfortable on desktop and mobile. Put dense evidence in collapsed details. Do not make a decorative diagram larger or more prominent than the explanation it supports.
+Keep pages comfortable on desktop and mobile. Put dense evidence, including raw API signature lists, in collapsed details. Do not make a decorative diagram larger or more prominent than the explanation it supports.
 
 ## Review before delivering
 

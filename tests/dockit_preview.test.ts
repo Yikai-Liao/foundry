@@ -154,6 +154,14 @@ test("dockit renders Chinese mobile architecture HTML under 60 KB, escapes XSS, 
     const res = await D.buildRepositoryPreview(tmp, cfg);
     assert.ok(res.bytes < 60_000 && existsSync(join(tmp, out)) && res.html.includes("PR #9"));
     assert.ok(res.html.includes("提交记录（1 条，仅供追溯）"));
+    const apiSummary = "查看原始 API 符号差异（新增 0 / 调整 1 / 移除 0，每类最多显示前 25 条）";
+    assert.ok(res.html.includes(apiSummary));
+    const summaryAt = res.html.indexOf(apiSummary);
+    const detailsStart = res.html.lastIndexOf('<details class="fold">', summaryAt);
+    const detailsEnd = res.html.indexOf("</details>", summaryAt);
+    const changedSignature = res.surface.diff?.changed[0]?.after.signature;
+    assert.ok(changedSignature && detailsStart >= 0 && detailsEnd > summaryAt);
+    assert.ok(res.html.slice(detailsStart, detailsEnd).includes(changedSignature));
     await assert.rejects(() => D.buildRepositoryPreview(tmp, { bundleDir: "missing-bundle" }));
   } finally {
     await rm(tmp, { recursive: true, force: true });

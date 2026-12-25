@@ -227,6 +227,18 @@ export function renderArchitecturePreviewHtml(input: {
             ? "未提取到公开 API 符号，无法判断接口变化。请检查公开入口配置。"
             : "已提取的公开 API 符号未检测到变化。请确认公开入口配置覆盖全部对外模块。",
         );
+  const apiDiffBlock =
+    diff && apiChangedCount > 0
+      ? el(
+          "details",
+          'class="fold"',
+          el(
+            "summary",
+            "",
+            `查看原始 API 符号差异（新增 ${diff.added.length} / 调整 ${diff.changed.length} / 移除 ${diff.removed.length}，每类最多显示前 25 条）`,
+          ) + apiDiffHtml,
+        )
+      : apiDiffHtml;
   const snapItems = cur.symbols
     .slice(0, 80)
     .map((s) =>
@@ -314,7 +326,7 @@ export function renderArchitecturePreviewHtml(input: {
   const s3Title = pureDocClauses
     ? "三、逐文件新增原文、直白释义与边界铁律"
     : "三、公开契约、废弃账本与边界铁律";
-  const s3Body = (pureDocClauses ? "" : apiDiffHtml) + clausesHtml + decHtml + bFold + snapFold;
+  const s3Body = (pureDocClauses ? "" : apiDiffBlock) + clausesHtml + decHtml + bFold + snapFold;
   const s3 = sec(s3Title, s3Body);
 
   const chkHtml = brief?.checks
