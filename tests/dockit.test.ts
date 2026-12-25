@@ -47,3 +47,158 @@ test("dockit validates schema, boundaries, 5-language const/var, members, overlo
     "Cfg,Kind,Parse,p::box",
   );
 });
+
+test("dockit follows TypeScript barrel exports and preserves aliases", () => {
+  const files = new Map([
+    [
+      "src/index.ts",
+      'export * from "./api/index.ts";\nexport { hidden as visible } from "./api/hidden.ts";\nimport { run as localRun } from "./api/run.ts";\nexport { localRun as publicRun };',
+    ],
+    [
+      "src/api/index.ts",
+      'export * from "./run.ts";\nexport * as namespace from "./run.ts";\nexport * from "./local-entry.ts";',
+    ],
+    [
+      "src/api/run.ts",
+      "export function run(x: number): number { return x; }\nexport default class Hidden {}",
+    ],
+    ["src/api/hidden.ts", "export function hidden(): void {}\nexport const alsoHidden = 1;"],
+    [
+      "src/api/local.ts",
+      "const localValue = 1;\nfunction localCall() {}\nexport { localValue as publicValue, localCall };",
+    ],
+    ["src/api/local-entry.ts", 'export * from "./local.ts";'],
+    ["src/api/unreferenced/index.ts", "export const indexed = 1;"],
+    ["src/cycle/index.ts", 'export * from "./a.ts";'],
+    ["src/cycle/a.ts", 'export function fromA() {}\nexport * from "./b.ts";'],
+    ["src/cycle/b.ts", 'export function fromB() {}\nexport * from "./a.ts";'],
+  ]);
+  const symbols = D.collectPublicSymbols(files);
+  assert.deepEqual(symbols.map((symbol) => `${symbol.scope}:${symbol.name}`).sort(), [
+    "src/api/index.ts:localCall",
+    "src/api/index.ts:namespace",
+    "src/api/index.ts:publicValue",
+    "src/api/index.ts:run",
+    "src/api/unreferenced/index.ts:indexed",
+    "src/cycle/index.ts:fromA",
+    "src/cycle/index.ts:fromB",
+    "src/index.ts:localCall",
+    "src/index.ts:namespace",
+    "src/index.ts:publicRun",
+    "src/index.ts:publicValue",
+    "src/index.ts:run",
+    "src/index.ts:visible",
+  ]);
+  assert.equal(symbols.find((symbol) => symbol.name === "visible")?.kind, "fn");
+  assert.match(symbols.find((symbol) => symbol.name === "visible")!.signature, /function visible/);
+  const publicRun = symbols.find((symbol) => symbol.name === "publicRun");
+  assert.equal(publicRun?.scope, "src/index.ts");
+  assert.match(publicRun!.signature, /function publicRun/);
+  assert.match(symbols.find((symbol) => symbol.name === "publicValue")!.signature, /publicValue/);
+});
+
+test("dockit keeps TypeScript API identity across barrels and tracks namespace members", () => {
+  const direct = D.collectPublicSymbols(
+    new Map([
+      [
+        "src/index.ts",
+        "export function run(x: number): number { return x; }\nexport function parse(x: string): boolean { return true; }",
+      ],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  const barrel = D.collectPublicSymbols(
+    new Map([
+      ["src/index.ts", 'export * from "./api/index.ts";'],
+      ["src/api/index.ts", 'export { run } from "./run.ts";\nexport { parse } from "./run.ts";'],
+      [
+        "src/api/run.ts",
+        "export function run(x: number): number { return x; }\nexport function parse(x: string): boolean { return true; }",
+      ],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  assert.deepEqual(D.diffPublicSymbols(direct, barrel), { added: [], removed: [], changed: [] });
+
+  const namespaceBefore = D.collectPublicSymbols(
+    new Map([
+      ["src/index.ts", 'export * as tools from "./tools.ts";'],
+      ["src/tools.ts", "export function run() {}"],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  const namespaceAfter = D.collectPublicSymbols(
+    new Map([
+      ["src/index.ts", 'export * as tools from "./tools.ts";'],
+      [
+        "src/tools.ts",
+        "export function run() {}\nexport function parse() {}\nexport default function fallback() {}",
+      ],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  assert.match(namespaceBefore[0]!.signature, /fn run/);
+  assert.equal(
+    D.diffPublicSymbols(namespaceBefore, namespaceAfter).changed[0]?.after.name,
+    "tools",
+  );
+  assert.match(namespaceAfter[0]!.signature, /fn default/);
+
+  const directNamespace = D.collectPublicSymbols(
+    new Map([
+      ["src/index.ts", 'export * as publicTools from "./tools.ts";'],
+      ["src/tools.ts", "export function run() {}\nexport default function fallback() {}"],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  const barrelNamespace = D.collectPublicSymbols(
+    new Map([
+      ["src/index.ts", 'export { tools as publicTools } from "./api.ts";'],
+      ["src/api.ts", 'export * as tools from "./tools.ts";'],
+      ["src/tools.ts", "export function run() {}\nexport default function fallback() {}"],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  const importedNamespace = D.collectPublicSymbols(
+    new Map([
+      ["src/index.ts", 'import * as tools from "./tools.ts";\nexport { tools as publicTools };'],
+      ["src/tools.ts", "export function run() {}\nexport default function fallback() {}"],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  assert.deepEqual(D.diffPublicSymbols(directNamespace, barrelNamespace), {
+    added: [],
+    removed: [],
+    changed: [],
+  });
+  assert.deepEqual(D.diffPublicSymbols(directNamespace, importedNamespace), {
+    added: [],
+    removed: [],
+    changed: [],
+  });
+
+  const membersBefore = D.collectPublicSymbols(
+    new Map([
+      [
+        "src/index.ts",
+        "export interface Options { enabled: boolean }\nexport type Settings = { retries: number };",
+      ],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  const membersAfter = D.collectPublicSymbols(
+    new Map([
+      [
+        "src/index.ts",
+        "export interface Options { enabled: boolean; timeout: number }\nexport type Settings = { retries: number; readonly name: string };",
+      ],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  assert.deepEqual(
+    D.diffPublicSymbols(membersBefore, membersAfter)
+      .changed.map((change) => change.after.name)
+      .sort(),
+    ["Options", "Settings"],
+  );
+});

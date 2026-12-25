@@ -5,9 +5,10 @@ import { posix } from "node:path";
 import type { SgNode } from "@ast-grep/napi";
 import { z } from "zod";
 import * as A from "../govkit/ast.ts";
+import { extractTsImports, resolveTsTarget } from "../govkit/imports.ts";
 import { matchesAnyGlob } from "../govkit/policy.ts";
 
-export type SymbolKind = "type" | "fn" | "const" | "var";
+export type SymbolKind = "type" | "fn" | "const" | "var" | "namespace";
 export type PublicSymbol = {
   lang: A.SupportedAstLang;
   kind: SymbolKind;
@@ -23,7 +24,8 @@ export type SymbolDiff = {
   changed: { before: PublicSymbol; after: PublicSymbol }[];
 };
 const PG1 = "cpp/include/**/*.hpp|cpp/include/**/*.h|include/**/*.hpp|include/**/*.h";
-const PG2 = "rust/*/src/lib.rs|src/lib.rs|src/index.ts|*.go|pkg/**/*.go|python/*/__init__.py";
+const PG2 =
+  "rust/*/src/lib.rs|src/lib.rs|src/index.ts|src/**/index.ts|*.go|pkg/**/*.go|python/*/__init__.py";
 export const DEFAULT_PUBLIC_GLOBS = `${PG1}|${PG2}`.split("|");
 export const DEFAULT_EXCLUDE_GLOBS =
   "**/detail/**|**/internal/**|**/*_test.go|**/*.test.ts|**/tests/**".split("|");
@@ -40,6 +42,15 @@ const idOf = (n: SgNode) => txt(kid(n, /^(?:type_|field_|property_|namespace_)?i
 const isCap = (s: string) => /^[A-Z]/.test(s);
 const isPubRs = (n: SgNode) => txt(kid(n, /^visibility_modifier$/)) === "pub";
 const cmp = (a: string, b: string) => a.localeCompare(b);
+const renameTsSignature = (signature: string, name: string) => {
+  const declared = signature.replace(
+    /\b(function|class|interface|type|enum|namespace|const|let|var)\s+[$\w]+/,
+    (_match, keyword: string) => `${keyword} ${name}`,
+  );
+  return declared === signature
+    ? signature.replace(/^(\s*)([$\w]+)(?=\s*(?:=|:|;|$))/, `$1${name}`)
+    : declared;
+};
 const grpKey = (s: PublicSymbol) => `${s.lang}\0${s.kind}\0${s.scope}\0${s.name}`;
 const BODY_RE = /^(?:field_initializer_list|compound_statement|statement_block|block)$/;
 const WRAP_RE = /^(?:template_declaration|decorated_definition)$/;
@@ -55,7 +66,14 @@ function cleanSig(n: SgNode, lang: A.SupportedAstLang, src: string, stop?: numbe
 function formatTypeSig(lang: A.SupportedAstLang, outer: SgNode, inner: SgNode, src: string) {
   const sig = (n: SgNode, stop?: number) => cleanSig(n, lang, src, stop);
   const [ik, body] = [String(inner.kind()), kid(inner, /_list$|_body$|^block$/)];
-  if (/^enum_|^interface_|^type_(?:item|alias)/.test(ik) || !body) return sig(outer);
+  if (lang === "ts" && ik === "type_alias_declaration") {
+    const objectType = kid(inner, /^object_type$/);
+    if (objectType) {
+      const members = objectType.namedChildren().filter((c) => !A.isCommentKind(String(c.kind())));
+      return `${sig(outer, objectType.range().start.index)} { ${members.map((m) => sig(m)).join("; ")} }`;
+    }
+  }
+  if (/^enum_|^type_(?:item|alias)/.test(ik) || !body) return sig(outer);
   const ch = body.namedChildren().filter((c) => !A.isCommentKind(String(c.kind())));
   const head = sig(outer, body.range().start.index);
   if (body.kind() === "ordered_field_declaration_list") {
@@ -172,26 +190,251 @@ export function extractPublicSymbols(file: string, src: string): PublicSymbol[] 
       else if (n.kind() === "class_definition") pushT(nm, raw, n);
     }
   } else if (lang === "ts") {
-    for (const exp of root.namedChildren()) {
-      const d = exp.kind() === "export_statement" ? exp.namedChildren()[0] : null;
-      const [k, nm] = [d ? String(d.kind()) : "", d ? idOf(d) : ""];
-      if (d && k === "function_declaration") push("fn", nm, exp, stopOf(d));
-      else if (d && /^(?:abstract_class|class|interface|type_alias|enum)_declaration$/.test(k))
-        pushT(nm, exp, d);
-      else if (d && (k === "lexical_declaration" || k === "variable_declaration"))
-        for (const vd of allK(d, "variable_declarator"))
-          push(/^const\b/.test(txt(d)) ? "const" : "var", idOf(vd), vd);
+    const declarations = root.namedChildren();
+    const declarationNames = (d: SgNode): string[] =>
+      d.kind() === "lexical_declaration" || d.kind() === "variable_declaration"
+        ? allK(d, "variable_declarator").map(idOf)
+        : [idOf(d)];
+    const emitDeclaration = (
+      d: SgNode,
+      owner: SgNode,
+      exposedName?: string,
+      sourceName?: string,
+    ) => {
+      const k = String(d.kind());
+      const nm = exposedName ?? idOf(d);
+      if (k === "function_declaration") push("fn", nm, owner, stopOf(d));
+      else if (/^(?:abstract_class|class|interface|type_alias|enum)_declaration$/.test(k))
+        pushT(nm, owner, d);
+      else if (k === "lexical_declaration" || k === "variable_declaration")
+        for (const vd of allK(d, "variable_declarator")) {
+          if (sourceName && idOf(vd) !== sourceName) continue;
+          const name = exposedName ?? idOf(vd);
+          push(/^const\b/.test(txt(d)) ? "const" : "var", name, vd);
+        }
+    };
+    for (const exp of declarations) {
+      if (exp.kind() !== "export_statement") continue;
+      const clause = findK(exp, "export_clause");
+      const d = exp
+        .namedChildren()
+        .find((n) =>
+          /^(?:function_declaration|abstract_class_declaration|class_declaration|interface_declaration|type_alias_declaration|enum_declaration|lexical_declaration|variable_declaration)$/.test(
+            String(n.kind()),
+          ),
+        );
+      if (d) {
+        emitDeclaration(d, exp, /^export\s+default\b/.test(exp.text()) ? "default" : undefined);
+        continue;
+      }
+      if (exp.field("source") || !clause) continue;
+      for (const spec of allK(clause, "export_specifier")) {
+        const ids = spec.namedChildren().filter((n) => n.kind() === "identifier");
+        const localName = txt(ids[0]);
+        const publicName = txt(ids[1] ?? ids[0]);
+        if (!localName || !publicName) continue;
+        for (const candidate of declarations) {
+          const local =
+            candidate.kind() === "export_statement"
+              ? candidate.field("source")
+                ? undefined
+                : candidate
+                    .namedChildren()
+                    .find((n) =>
+                      /^(?:function_declaration|abstract_class_declaration|class_declaration|interface_declaration|type_alias_declaration|enum_declaration|lexical_declaration|variable_declaration)$/.test(
+                        String(n.kind()),
+                      ),
+                    )
+              : candidate;
+          if (local && declarationNames(local).includes(localName)) {
+            const start = out.length;
+            emitDeclaration(local, candidate, publicName, localName);
+            if (publicName !== localName)
+              for (let index = start; index < out.length; index++)
+                out[index] = {
+                  ...out[index]!,
+                  signature: renameTsSignature(out[index]!.signature, publicName),
+                };
+          }
+        }
+      }
     }
   }
+  return out;
+}
+type TsReexport = {
+  specifier: string;
+  names: Map<string, string> | null;
+  star: boolean;
+  namespace?: string;
+  line: number;
+};
+type TsImportBinding = { specifier: string; name: string | null; namespace: boolean };
+type TsLocalExport = { local: string; name: string; line: number };
+function tsImports(file: string, source: string): Map<string, TsImportBinding> {
+  const root = A.parseSourceAst("ts", source, file).root();
+  const out = new Map<string, TsImportBinding>();
+  for (const node of root.namedChildren()) {
+    if (node.kind() !== "import_statement") continue;
+    const specifier = extractTsImports(file, node.text())[0]?.specifier;
+    const clause = findK(node, "import_clause");
+    if (!specifier || !clause) continue;
+    for (const binding of clause.namedChildren()) {
+      if (binding.kind() === "identifier")
+        out.set(binding.text(), { specifier, name: "default", namespace: false });
+      else if (binding.kind() === "namespace_import") {
+        const local = binding
+          .namedChildren()
+          .find((n) => n.kind() === "identifier")
+          ?.text();
+        if (local) out.set(local, { specifier, name: null, namespace: true });
+      } else if (binding.kind() === "named_imports") {
+        for (const item of allK(binding, "import_specifier")) {
+          const imported = txt(item.field("name"));
+          const local = txt(item.field("alias")) || imported;
+          if (imported && local) out.set(local, { specifier, name: imported, namespace: false });
+        }
+      }
+    }
+  }
+  return out;
+}
+function tsLocalExports(file: string, source: string): TsLocalExport[] {
+  const root = A.parseSourceAst("ts", source, file).root();
+  const out: TsLocalExport[] = [];
+  for (const node of root.namedChildren()) {
+    if (node.kind() !== "export_statement" || node.field("source")) continue;
+    const clause = findK(node, "export_clause");
+    if (!clause) continue;
+    for (const spec of allK(clause, "export_specifier")) {
+      const local = txt(spec.field("name"));
+      const name = txt(spec.field("alias")) || local;
+      if (local && name) out.push({ local, name, line: node.range().start.line + 1 });
+    }
+  }
+  return out;
+}
+function tsReexports(file: string, source: string): TsReexport[] {
+  const root = A.parseSourceAst("ts", source, file).root();
+  const out: TsReexport[] = [];
+  for (const node of root.namedChildren()) {
+    if (node.kind() !== "export_statement" || !node.field("source")) continue;
+    const specifier = extractTsImports(file, node.text())[0]?.specifier;
+    if (!specifier) continue;
+    const line = node.range().start.line + 1;
+    const namespace = findK(node, "namespace_export");
+    if (namespace) {
+      out.push({
+        specifier,
+        names: null,
+        star: false,
+        namespace: idOf(namespace),
+        line,
+      });
+      continue;
+    }
+    const clause = findK(node, "export_clause");
+    if (clause) {
+      const names = new Map<string, string>();
+      for (const spec of allK(clause, "export_specifier")) {
+        const sourceName = txt(spec.field("name"));
+        const publicName = txt(spec.field("alias")) || sourceName;
+        if (sourceName && publicName) names.set(sourceName, publicName);
+      }
+      out.push({ specifier, names, star: false, line });
+    } else {
+      out.push({ specifier, names: null, star: true, line });
+    }
+  }
+  return out;
+}
+function exposeTsSymbol(symbol: PublicSymbol, name: string, scope: string): PublicSymbol {
+  return {
+    ...symbol,
+    name,
+    scope,
+    signature: name === symbol.name ? symbol.signature : renameTsSignature(symbol.signature, name),
+  };
+}
+function namespaceTsSymbol(
+  name: string,
+  members: readonly PublicSymbol[],
+  scope: string,
+  file: string,
+  line: number,
+): PublicSymbol {
+  const signature = members
+    .map((member) => `${member.kind} ${member.name}: ${member.signature}`)
+    .sort(cmp)
+    .join("; ");
+  return {
+    lang: "ts",
+    kind: "namespace",
+    scope,
+    name,
+    signature: `export namespace ${name} { ${signature} }`,
+    file,
+    line,
+  };
+}
+function collectTsExports(
+  files: ReadonlyMap<string, string>,
+  file: string,
+  scope = file,
+  active = new Set<string>(),
+): PublicSymbol[] {
+  const source = files.get(file);
+  if (source === undefined || active.has(file)) return [];
+  active.add(file);
+  const out = extractPublicSymbols(file, source).map((symbol) => ({ ...symbol, scope }));
+  const imports = tsImports(file, source);
+  for (const localExport of tsLocalExports(file, source)) {
+    const binding = imports.get(localExport.local);
+    if (!binding) continue;
+    const target = resolveTsTarget(posix.dirname(file), binding.specifier, (path) =>
+      files.has(path),
+    );
+    if (!target) continue;
+    const child = collectTsExports(files, target, scope, active);
+    if (binding.namespace) {
+      out.push(namespaceTsSymbol(localExport.name, child, scope, file, localExport.line));
+    } else {
+      const symbol = child.find((candidate) => candidate.name === binding.name);
+      if (symbol) out.push(exposeTsSymbol(symbol, localExport.name, scope));
+    }
+  }
+  for (const reexport of tsReexports(file, source)) {
+    const target = resolveTsTarget(posix.dirname(file), reexport.specifier, (path) =>
+      files.has(path),
+    );
+    if (!target) continue;
+    const child = collectTsExports(files, target, scope, active);
+    if (reexport.namespace) {
+      out.push(namespaceTsSymbol(reexport.namespace, child, scope, file, reexport.line));
+    } else if (reexport.names) {
+      for (const symbol of child) {
+        const publicName = reexport.names.get(symbol.name);
+        if (publicName) out.push(exposeTsSymbol(symbol, publicName, scope));
+      }
+    } else if (reexport.star) {
+      out.push(...child.filter((symbol) => symbol.name !== "default"));
+    }
+  }
+  active.delete(file);
   return out;
 }
 export function collectPublicSymbols(files: ReadonlyMap<string, string>, raw?: SurfaceOptions) {
   const { public_files: pub, exclude_files: exc } = surfaceOptionsSchema.parse(raw ?? {});
   const seen = new Map<string, PublicSymbol>();
-  for (const rel of [...files.keys()].sort())
-    if (matchesAnyGlob(rel, pub) && !matchesAnyGlob(rel, exc))
-      for (const s of extractPublicSymbols(rel, files.get(rel)!))
-        if (!seen.has(`${grpKey(s)}\0${s.signature}`)) seen.set(`${grpKey(s)}\0${s.signature}`, s);
+  for (const rel of [...files.keys()].sort()) {
+    if (!matchesAnyGlob(rel, pub) || matchesAnyGlob(rel, exc)) continue;
+    const symbols =
+      A.detectAstLang(rel) === "ts"
+        ? collectTsExports(files, rel, rel)
+        : extractPublicSymbols(rel, files.get(rel)!);
+    for (const s of symbols)
+      if (!seen.has(`${grpKey(s)}\0${s.signature}`)) seen.set(`${grpKey(s)}\0${s.signature}`, s);
+  }
   return [...seen.values()].sort(
     (a, b) => cmp(a.name, b.name) || cmp(a.scope, b.scope) || cmp(a.signature, b.signature),
   );
