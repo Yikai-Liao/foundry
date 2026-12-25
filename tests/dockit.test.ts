@@ -139,4 +139,29 @@ test("dockit keeps TypeScript API identity across barrels and tracks namespace m
     D.diffPublicSymbols(namespaceBefore, namespaceAfter).changed[0]?.after.name,
     "tools",
   );
+
+  const membersBefore = D.collectPublicSymbols(
+    new Map([
+      [
+        "src/index.ts",
+        "export interface Options { enabled: boolean }\nexport type Settings = { retries: number };",
+      ],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  const membersAfter = D.collectPublicSymbols(
+    new Map([
+      [
+        "src/index.ts",
+        "export interface Options { enabled: boolean; timeout: number }\nexport type Settings = { retries: number; readonly name: string };",
+      ],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  assert.deepEqual(
+    D.diffPublicSymbols(membersBefore, membersAfter)
+      .changed.map((change) => change.after.name)
+      .sort(),
+    ["Options", "Settings"],
+  );
 });

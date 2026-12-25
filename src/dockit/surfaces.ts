@@ -66,7 +66,14 @@ function cleanSig(n: SgNode, lang: A.SupportedAstLang, src: string, stop?: numbe
 function formatTypeSig(lang: A.SupportedAstLang, outer: SgNode, inner: SgNode, src: string) {
   const sig = (n: SgNode, stop?: number) => cleanSig(n, lang, src, stop);
   const [ik, body] = [String(inner.kind()), kid(inner, /_list$|_body$|^block$/)];
-  if (/^enum_|^interface_|^type_(?:item|alias)/.test(ik) || !body) return sig(outer);
+  if (lang === "ts" && ik === "type_alias_declaration") {
+    const objectType = kid(inner, /^object_type$/);
+    if (objectType) {
+      const members = objectType.namedChildren().filter((c) => !A.isCommentKind(String(c.kind())));
+      return `${sig(outer, objectType.range().start.index)} { ${members.map((m) => sig(m)).join("; ")} }`;
+    }
+  }
+  if (/^enum_|^type_(?:item|alias)/.test(ik) || !body) return sig(outer);
   const ch = body.namedChildren().filter((c) => !A.isCommentKind(String(c.kind())));
   const head = sig(outer, body.range().start.index);
   if (body.kind() === "ordered_field_declaration_list") {
