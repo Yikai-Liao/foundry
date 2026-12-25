@@ -17,7 +17,7 @@ const peerRow = (input: string, tag: string, speedup: number, isPrimary: boolean
   isReference: !isPrimary,
 });
 
-describe("benchkit Loci sketch plot theme & deterministic SVG contracts", () => {
+describe("benchkit hand-drawn sketch plot theme & deterministic SVG contracts", () => {
   test("hachure clipping stays strictly within rectangle bounds and skips tiny boxes", () => {
     assert.equal(P.sketchHachurePath(10, 20, 1.5, 16, 5, P.createSketchRng(42)), "");
     const path = P.sketchHachurePath(100, 50, 80, 18, 5, P.createSketchRng(42));
@@ -29,7 +29,7 @@ describe("benchkit Loci sketch plot theme & deterministic SVG contracts", () => 
     assert.ok(pts.length >= 12 && ok);
   });
 
-  test("renders deterministic Loci dotted-paper SVGs, preserves clipPath rects, and scopes IDs", () => {
+  test("renders deterministic dotted-paper SVGs, preserves clipPath rects, and scopes IDs", () => {
     const rows = [peerRow("tessera", "radix", 2.4, true), peerRow("std", "", 1, false)];
     const peerSpec = {
       id: "peer-demo",

@@ -34,7 +34,7 @@ const inDefs = (el: Element | null): boolean => {
   return false;
 };
 
-/** Render Plot layers into one deterministic, Loci-sketch light/dark standalone SVG. */
+/** Render Plot layers into one deterministic, hand-drawn light/dark standalone SVG. */
 export function renderFigure(options: FigureOptions, layers: Plot.PlotOptions[]): string {
   const { document: doc } = parseHTML("<html></html>");
   const { width, height, title, description, id } = options;

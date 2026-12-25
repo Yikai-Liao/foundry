@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
-/** Shared Loci-sketch visual tokens for offline reports, PR previews, and benchmark figures. */
+/** Shared hand-drawn visual tokens for offline reports, PR previews, and benchmark figures. */
 export const theme = {
   palette: {
     blue: "#2563eb",
