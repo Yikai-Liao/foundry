@@ -44,7 +44,7 @@ const isPubRs = (n: SgNode) => txt(kid(n, /^visibility_modifier$/)) === "pub";
 const cmp = (a: string, b: string) => a.localeCompare(b);
 const renameTsSignature = (signature: string, name: string) => {
   const declared = signature.replace(
-    /\b(function|class|interface|type|enum|const|let|var)\s+[$\w]+/,
+    /\b(function|class|interface|type|enum|namespace|const|let|var)\s+[$\w]+/,
     (_match, keyword: string) => `${keyword} ${name}`,
   );
   return declared === signature
@@ -364,7 +364,6 @@ function namespaceTsSymbol(
   line: number,
 ): PublicSymbol {
   const signature = members
-    .filter((member) => member.name !== "default")
     .map((member) => `${member.kind} ${member.name}: ${member.signature}`)
     .sort(cmp)
     .join("; ");

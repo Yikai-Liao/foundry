@@ -130,7 +130,10 @@ test("dockit keeps TypeScript API identity across barrels and tracks namespace m
   const namespaceAfter = D.collectPublicSymbols(
     new Map([
       ["src/index.ts", 'export * as tools from "./tools.ts";'],
-      ["src/tools.ts", "export function run() {}\nexport function parse() {}"],
+      [
+        "src/tools.ts",
+        "export function run() {}\nexport function parse() {}\nexport default function fallback() {}",
+      ],
     ]),
     { public_files: ["src/index.ts"] },
   );
@@ -139,6 +142,40 @@ test("dockit keeps TypeScript API identity across barrels and tracks namespace m
     D.diffPublicSymbols(namespaceBefore, namespaceAfter).changed[0]?.after.name,
     "tools",
   );
+  assert.match(namespaceAfter[0]!.signature, /fn default/);
+
+  const directNamespace = D.collectPublicSymbols(
+    new Map([
+      ["src/index.ts", 'export * as publicTools from "./tools.ts";'],
+      ["src/tools.ts", "export function run() {}\nexport default function fallback() {}"],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  const barrelNamespace = D.collectPublicSymbols(
+    new Map([
+      ["src/index.ts", 'export { tools as publicTools } from "./api.ts";'],
+      ["src/api.ts", 'export * as tools from "./tools.ts";'],
+      ["src/tools.ts", "export function run() {}\nexport default function fallback() {}"],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  const importedNamespace = D.collectPublicSymbols(
+    new Map([
+      ["src/index.ts", 'import * as tools from "./tools.ts";\nexport { tools as publicTools };'],
+      ["src/tools.ts", "export function run() {}\nexport default function fallback() {}"],
+    ]),
+    { public_files: ["src/index.ts"] },
+  );
+  assert.deepEqual(D.diffPublicSymbols(directNamespace, barrelNamespace), {
+    added: [],
+    removed: [],
+    changed: [],
+  });
+  assert.deepEqual(D.diffPublicSymbols(directNamespace, importedNamespace), {
+    added: [],
+    removed: [],
+    changed: [],
+  });
 
   const membersBefore = D.collectPublicSymbols(
     new Map([
