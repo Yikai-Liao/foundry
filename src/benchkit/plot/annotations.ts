@@ -6,10 +6,10 @@ import type { NameCell } from "./layout.ts";
 import { theme } from "./theme.ts";
 
 export const ink = {
-  primary: theme.palette.blue,
-  radix: theme.palette.orange,
-  comparison: theme.palette.grey,
-  composition: theme.palette.blue,
+  primary: "var(--blue)",
+  radix: "var(--red)",
+  comparison: "var(--grey)",
+  composition: "var(--blue)",
   text: "var(--ink)",
   muted: "var(--muted)",
   rule: "var(--rule)",
