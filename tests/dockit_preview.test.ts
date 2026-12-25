@@ -102,7 +102,7 @@ test("dockit renders Chinese mobile Loci sketch HTML under 60 KB, escapes XSS, a
           {
             stage: "2. core::model 过细腰",
             action: "发出标准值事件，与具体字节格式彻底脱钩",
-            output: "MapStart -> Key(name) -> Str(a\"b)",
+            output: 'MapStart -> Key(name) -> Str(a"b)',
           },
         ],
       },
@@ -113,7 +113,10 @@ test("dockit renders Chinese mobile Loci sketch HTML under 60 KB, escapes XSS, a
     'lang="zh-CN"',
     "#FCFBF7",
     "#1F2428",
-    "LXGW WenKai Screen",
+    "Noto Sans CJK SC",
+    "@media(min-width:900px)",
+    "max-width:1080px",
+    "grid-template-columns:repeat(4,minmax(0,1fr))",
     "&#60;typename T&#62;",
     "改动主旨：",
     "浅色 / 深色",
@@ -146,9 +149,12 @@ test("dockit renders Chinese mobile Loci sketch HTML under 60 KB, escapes XSS, a
     const init = "init -q -b main|config user.name T|config user.email t@e|add -A|commit -qm i";
     for (const c of init.split("|")) execFileSync("git", c.split(" "), { cwd: tmp });
     await writeFile(join(tmp, "cpp/include/p/p.hpp"), "namespace p { int open(int x, int m); }\n");
-    const cfg = { baseRef: "HEAD", prNumber: 9, outPath: out };
+    execFileSync("git", ["add", "-A"], { cwd: tmp });
+    execFileSync("git", ["commit", "-qm", "expand public signature"], { cwd: tmp });
+    const cfg = { baseRef: "HEAD~1", prNumber: 9, outPath: out };
     const res = await D.buildRepositoryPreview(tmp, cfg);
     assert.ok(res.bytes < 60_000 && existsSync(join(tmp, out)) && res.html.includes("PR #9"));
+    assert.ok(res.html.includes("提交记录（1 条，仅供追溯）"));
     await assert.rejects(() => D.buildRepositoryPreview(tmp, { bundleDir: "missing-bundle" }));
   } finally {
     await rm(tmp, { recursive: true, force: true });

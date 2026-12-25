@@ -140,8 +140,10 @@ export type GitDiffLedger = {
 };
 
 const POLICY_REASON_ZH: Record<string, string> = {
-  "plot-isolation": "绘图子模块保持纯数据输入与纯 SVG 输出，同时兼容命令行与浏览器渲染，不耦合外部运行时。",
-  "govkit-isolation": "治理内核 govkit 保持零上层依赖，严禁反向引用 benchkit、dockit 或脚手架模板。",
+  "plot-isolation":
+    "绘图子模块保持纯数据输入与纯 SVG 输出，同时兼容命令行与浏览器渲染，不耦合外部运行时。",
+  "govkit-isolation":
+    "治理内核 govkit 保持零上层依赖，严禁反向引用 benchkit、dockit 或脚手架模板。",
   "dockit-isolation": "架构提取与预览模块 dockit 仅消费 AST 与基准报告，不依赖项目初始化模板。",
 };
 

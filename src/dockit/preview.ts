@@ -54,7 +54,7 @@ const LOCI_CSS =
   ":root{--dl-paper:#FCFBF7;--dl-dot:rgba(31,41,55,.13);--dl-ink:#1F2937;--dl-muted:#4B5563;--dl-pen-blue:#2563EB;--dl-pen-red:#DC2626;--dl-pen-green:#15803D;--dl-amber:#B45309;--dl-card:#FFFFFF;--dl-note-y:#FEF9C3;--dl-note-g:#DCFCE7;--dl-note-r:#FFE4E6;--dl-svg-box:#FFFFFF;--dl-svg-hit:#DCFCE7;--dl-band:rgba(37,99,235,.045);--dl-band-rim:rgba(37,99,235,.2);--dl-tape:rgba(250,204,21,.45)}" +
   "@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--dl-paper:#1F2428;--dl-dot:rgba(231,229,224,.11);--dl-ink:#F3F2EE;--dl-muted:#B8C0CC;--dl-pen-blue:#60A5FA;--dl-pen-red:#F87171;--dl-pen-green:#4ADE80;--dl-amber:#FBBF24;--dl-card:#272D33;--dl-note-y:#2C2A20;--dl-note-g:#1F3127;--dl-note-r:#342225;--dl-svg-box:#272D33;--dl-svg-hit:#1F3529;--dl-band:rgba(96,165,250,.08);--dl-band-rim:rgba(96,165,250,.26);--dl-tape:rgba(255,255,255,.18)}}" +
   "[data-theme=dark]{--dl-paper:#1F2428;--dl-dot:rgba(231,229,224,.11);--dl-ink:#F3F2EE;--dl-muted:#B8C0CC;--dl-pen-blue:#60A5FA;--dl-pen-red:#F87171;--dl-pen-green:#4ADE80;--dl-amber:#FBBF24;--dl-card:#272D33;--dl-note-y:#2C2A20;--dl-note-g:#1F3127;--dl-note-r:#342225;--dl-svg-box:#272D33;--dl-svg-hit:#1F3529;--dl-band:rgba(96,165,250,.08);--dl-band-rim:rgba(96,165,250,.26);--dl-tape:rgba(255,255,255,.18)}" +
-  "*{box-sizing:border-box}body{margin:0;background:var(--dl-paper);background-image:radial-gradient(var(--dl-dot) 1.15px,transparent 1.15px);background-size:20px 20px;color:var(--dl-ink);font:15.5px/1.72 'LXGW WenKai Screen','LXGW WenKai','PingFang SC','Hiragino Sans GB','Noto Serif CJK SC',serif;-webkit-text-size-adjust:100%}" +
+  "*{box-sizing:border-box}body{margin:0;background:var(--dl-paper);background-image:radial-gradient(var(--dl-dot) 1.15px,transparent 1.15px);background-size:20px 20px;color:var(--dl-ink);font:15.5px/1.72 'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',system-ui,sans-serif;-webkit-text-size-adjust:100%}" +
   "main{max-width:540px;margin:0 auto;padding:16px 15px 52px;overflow-x:hidden}h1{font-size:clamp(1.22rem,4.5vw,1.52rem);line-height:1.38;margin:8px 0 14px;overflow-wrap:break-word}h2{font-size:1.08rem;margin:24px 0 10px;line-height:1.35}" +
   "code,.mono,.mono-b,.mono-s{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,monospace;font-variant-numeric:tabular-nums}p code,li code,div code{font-size:.88em;background:rgba(127,127,127,.14);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}" +
   ".eyebrow{display:flex;justify-content:space-between;align-items:center;gap:10px}.tag{font-size:12.5px;color:var(--dl-pen-blue);border:1.2px solid var(--dl-pen-blue);border-radius:999px;padding:2px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.btn{flex:0 0 auto;white-space:nowrap;border:1.4px solid var(--dl-ink);background:var(--dl-card);color:var(--dl-ink);padding:5px 11px;border-radius:7px;cursor:pointer;font-size:12.5px}" +
@@ -69,7 +69,8 @@ const LOCI_CSS =
   ".st-adp{color:var(--dl-pen-green)}.st-ret{color:var(--dl-pen-red)}.st-fbd{color:var(--dl-amber)}.muted{color:var(--dl-muted);font-size:13.5px}" +
   ".f-row{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:5px 0;border-bottom:1px dashed rgba(127,127,127,.22);font-size:12.5px}.f-path{overflow-wrap:anywhere;word-break:break-all}.f-num{flex:0 0 auto;white-space:nowrap}" +
   "details.fold{margin:10px 0;background:var(--dl-card);border:1px dashed var(--dl-muted);border-radius:7px;padding:7px 11px}details.fold summary{cursor:pointer;font-size:13.2px;color:var(--dl-muted)}details.fold ul{margin:8px 0 2px;padding-left:16px;font-size:12px;overflow-wrap:anywhere}" +
-  ".mono-b{font-size:13px;font-weight:700;fill:var(--dl-ink)}.mono-s{font-size:11.5px;fill:var(--dl-muted)}.svg-desc{font-size:11.5px;fill:var(--dl-ink)}.svg-band{font-size:12px;font-weight:700;fill:var(--dl-pen-blue)}.svg-hit{font-size:11.5px;font-weight:700;fill:var(--dl-pen-green)}.svg-wall{font-size:11.5px;font-weight:700;fill:var(--dl-pen-red)}svg{max-width:100%;height:auto;display:block}";
+  ".mono-b{font-size:13px;font-weight:700;fill:var(--dl-ink)}.mono-s{font-size:11.5px;fill:var(--dl-muted)}.svg-desc{font-size:11.5px;fill:var(--dl-ink)}.svg-band{font-size:12px;font-weight:700;fill:var(--dl-pen-blue)}.svg-hit{font-size:11.5px;font-weight:700;fill:var(--dl-pen-green)}.svg-wall{font-size:11.5px;font-weight:700;fill:var(--dl-pen-red)}svg{max-width:100%;height:auto;display:block}" +
+  "@media(min-width:900px){body{font-size:16px}main{max-width:1080px;padding:32px 36px 64px}h1{font-size:2rem;margin:14px 0 20px}h2{font-size:1.25rem;margin-top:30px}.strip{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:16px 6px;margin:20px 0}.pair,.clause,.walk{padding:14px 16px}.f-row{font-size:13px}}";
 
 export function renderLociPreviewHtml(input: {
   title: string;
@@ -95,7 +96,7 @@ export function renderLociPreviewHtml(input: {
     ) + el("h1", "", esc(input.title));
 
   const autoIntent = ledger
-    ? `基于共同祖先 \`${ledger.mergeBase}\` 共提交 ${ledger.commits.length} 笔变更，修改 ${ledger.files.length} 个文件（+${ledger.addedLines} / -${ledger.deletedLines} 行）。`
+    ? `相对基线改动 ${ledger.files.length} 个文件（+${ledger.addedLines} / -${ledger.deletedLines} 行），涉及 ${ledger.touchedModules.length} 个已识别模块。`
     : `当前代码库快照包含 ${cur.modules.length} 个核心模块（共 ${sloc} 行核心代码）与 ${cur.symbols.length} 项公开接口。`;
   const autoTrade = diff
     ? apiChangedCount > 0
@@ -119,7 +120,7 @@ export function renderLociPreviewHtml(input: {
       ),
   );
 
-  const scopeVal = ledger ? `${ledger.files.length} 文件 · ${ledger.commits.length} 提交` : `${cur.modules.length} 个模块`;
+  const scopeVal = ledger ? `${ledger.files.length} 个改动文件` : `${cur.modules.length} 个模块`;
   const lineDelta = ledger ? `+${ledger.addedLines} / -${ledger.deletedLines}` : `${sloc} SLOC`;
   const apiVal = diff
     ? apiChangedCount === 0
@@ -155,17 +156,7 @@ export function renderLociPreviewHtml(input: {
           ),
         )
         .join("")
-    : ledger?.commits.length
-      ? el(
-          "div",
-          'class="pair"',
-          el("div", 'class="pair-t"', "提交演进脉络") +
-            ledger.commits
-              .slice(0, 8)
-              .map((c) => el("div", 'class="aft mono"', `${esc(c.sha)} · ${esc(c.subject)}`))
-              .join(""),
-        )
-      : "";
+    : "";
   const s1 = mechHtml ? sec("一、核心机制演进（旧痛点 → 新设计）", mechHtml) : "";
 
   const touchedSet = new Set(ledger?.touchedModules ?? []);
@@ -200,7 +191,9 @@ export function renderLociPreviewHtml(input: {
           `注：本次还修改了子系统配置外的路径：${ledger.unmappedDirs.map((d) => el("code", "", esc(d))).join("、")}。`,
         )
       : "";
-  const s2Title = brief?.hourglass ? "二、数据流向沙漏图与真实输入穿行" : "二、模块分层与依赖拓扑图";
+  const s2Title = brief?.hourglass
+    ? "二、数据流向沙漏图与真实输入穿行"
+    : "二、模块分层与依赖拓扑图";
   const s2 = sec(s2Title, topoSvg + walkHtml + unmappedNote);
 
   const cut = (s: string) => esc(s.slice(0, 220));
@@ -223,20 +216,31 @@ export function renderLociPreviewHtml(input: {
           ...diff.changed.slice(0, 25).map(fmtC),
           ...diff.removed.slice(0, 25).map((s) => fmtS("-", " rem", s)),
         ].join("")
-      : el("div", 'class="ok-bar"', "公开 API 契约零变动：本次未新增、修改或破坏任何外部导出符号。");
+      : el(
+          "div",
+          'class="ok-bar"',
+          "公开 API 契约零变动：本次未新增、修改或破坏任何外部导出符号。",
+        );
   const snapItems = cur.symbols
     .slice(0, 80)
-    .map((s) => el("li", 'class="mono"', `[${esc(s.kind)}] ${cut(s.signature)} (${esc(s.file)}:${s.line})`))
+    .map((s) =>
+      el("li", 'class="mono"', `[${esc(s.kind)}] ${cut(s.signature)} (${esc(s.file)}:${s.line})`),
+    )
     .join("");
   const snapTail =
-    cur.symbols.length > 80 ? el("li", "", `…另有 ${cur.symbols.length - 80} 项既有接口已省略`) : "";
+    cur.symbols.length > 80
+      ? el("li", "", `…另有 ${cur.symbols.length - 80} 项既有接口已省略`)
+      : "";
   const snapFold =
     cur.symbols.length > 0
       ? el(
           "details",
           'class="fold"',
-          el("summary", "", `查看全库既有公开接口基线快照（共 ${cur.symbols.length} 项，默认折叠）`) +
-            el("ul", "", snapItems + snapTail),
+          el(
+            "summary",
+            "",
+            `查看全库既有公开接口基线快照（共 ${cur.symbols.length} 项，默认折叠）`,
+          ) + el("ul", "", snapItems + snapTail),
         )
       : "";
 
@@ -271,7 +275,8 @@ export function renderLociPreviewHtml(input: {
     ? el(
         "details",
         'class="fold"',
-        el("summary", "", `架构隔离边界门禁（${bList.length} 条静态规则在守）`) + el("ul", "", bCards),
+        el("summary", "", `架构隔离边界门禁（${bList.length} 条静态规则在守）`) +
+          el("ul", "", bCards),
       )
     : "";
   const toneCls = { add: "cb-g", refine: "cb-b", meta: "cb-m" } as const;
@@ -290,7 +295,11 @@ export function renderLociPreviewHtml(input: {
           el("div", 'class="cl-en mono"', esc(c.original)) +
           el("div", 'class="cl-zh"', `${el("strong", "", "直白释义：")}${fmtCode(c.meaning)}`) +
           (c.basis !== undefined
-            ? el("div", 'class="cl-src"', `${el("strong", "", "理论与工程依据：")}${fmtCode(c.basis)}`)
+            ? el(
+                "div",
+                'class="cl-src"',
+                `${el("strong", "", "理论与工程依据：")}${fmtCode(c.basis)}`,
+              )
             : ""),
       );
     })
@@ -349,10 +358,27 @@ export function renderLociPreviewHtml(input: {
     (ledger?.files.length ?? 0) > 12
       ? el("p", 'class="muted"', `…另有 ${ledger!.files.length - 12} 个小幅改动文件`)
       : "";
-  const fBlock = fRows ? el("div", 'class="pair"', el("div", 'class="pair-t"', "实际改动文件明细") + fRows + fMore) : "";
+  const fBlock = fRows
+    ? el("div", 'class="pair"', el("div", 'class="pair-t"', "实际改动文件明细") + fRows + fMore)
+    : "";
+  const commitDetails = ledger?.commits.length
+    ? el(
+        "details",
+        'class="fold"',
+        el("summary", "", `提交记录（${ledger.commits.length} 条，仅供追溯）`) +
+          el(
+            "ul",
+            "",
+            ledger.commits
+              .slice(0, 20)
+              .map((c) => el("li", 'class="mono"', `${esc(c.sha)} · ${esc(c.subject)}`))
+              .join(""),
+          ),
+      )
+    : "";
   const s4 =
-    chkHtml || benchHtml || fBlock
-      ? sec("四、验证门禁与变更文件账本", chkHtml + benchHtml + fBlock)
+    chkHtml || benchHtml || fBlock || commitDetails
+      ? sec("四、验证与变更明细", chkHtml + benchHtml + fBlock + commitDetails)
       : "";
 
   const js =
