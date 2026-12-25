@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Chinese mobile-first Loci hand-drawn sketchnote HTML preview page builder.
+// Mobile-first architecture and contract preview HTML builder.
 
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -50,7 +50,7 @@ const SCRIPT_RE = new RegExp(`${O}\\s*/?\\s*script\\b[^${C}]*${C}`, "gi");
 const PIN_SVG = `${O}svg class="pin" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"${C}${O}circle cx="10" cy="9" r="6.5" fill="var(--dl-pen-red)" stroke="var(--dl-ink)" stroke-width="1.3"/${C}${O}circle cx="8" cy="7" r="1.8" fill="#fff" opacity=".65"/${C}${O}/svg${C}`;
 const CIRCLE_SVG = `${O}svg class="ring" viewBox="0 0 120 38" preserveAspectRatio="none" aria-hidden="true"${C}${O}path d="M8 19 C8 6, 112 4, 113 18 C114 32, 12 35, 7 20 C6 11, 108 8, 110 21" fill="none" stroke="var(--dl-pen-red)" stroke-width="1.9"/${C}${O}/svg${C}`;
 
-const LOCI_CSS =
+const PREVIEW_CSS =
   ":root{--dl-paper:#FCFBF7;--dl-dot:rgba(31,41,55,.13);--dl-ink:#1F2937;--dl-muted:#4B5563;--dl-pen-blue:#2563EB;--dl-pen-red:#DC2626;--dl-pen-green:#15803D;--dl-amber:#B45309;--dl-card:#FFFFFF;--dl-note-y:#FEF9C3;--dl-note-g:#DCFCE7;--dl-note-r:#FFE4E6;--dl-svg-box:#FFFFFF;--dl-svg-hit:#DCFCE7;--dl-band:rgba(37,99,235,.045);--dl-band-rim:rgba(37,99,235,.2);--dl-tape:rgba(250,204,21,.45)}" +
   "@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--dl-paper:#1F2428;--dl-dot:rgba(231,229,224,.11);--dl-ink:#F3F2EE;--dl-muted:#B8C0CC;--dl-pen-blue:#60A5FA;--dl-pen-red:#F87171;--dl-pen-green:#4ADE80;--dl-amber:#FBBF24;--dl-card:#272D33;--dl-note-y:#2C2A20;--dl-note-g:#1F3127;--dl-note-r:#342225;--dl-svg-box:#272D33;--dl-svg-hit:#1F3529;--dl-band:rgba(96,165,250,.08);--dl-band-rim:rgba(96,165,250,.26);--dl-tape:rgba(255,255,255,.18)}}" +
   "[data-theme=dark]{--dl-paper:#1F2428;--dl-dot:rgba(231,229,224,.11);--dl-ink:#F3F2EE;--dl-muted:#B8C0CC;--dl-pen-blue:#60A5FA;--dl-pen-red:#F87171;--dl-pen-green:#4ADE80;--dl-amber:#FBBF24;--dl-card:#272D33;--dl-note-y:#2C2A20;--dl-note-g:#1F3127;--dl-note-r:#342225;--dl-svg-box:#272D33;--dl-svg-hit:#1F3529;--dl-band:rgba(96,165,250,.08);--dl-band-rim:rgba(96,165,250,.26);--dl-tape:rgba(255,255,255,.18)}" +
@@ -62,7 +62,7 @@ const LOCI_CSS =
   ".strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 12px;border-top:1.5px dashed var(--dl-muted);border-bottom:1.5px dashed var(--dl-muted);padding:11px 2px;margin:14px 0}.strip>*{min-width:0}.cell-k{font-size:11.5px;color:var(--dl-muted);display:block}.cell-v{font-size:13.5px;font-weight:700}.hero{position:relative;display:inline-block;padding:2px 10px;color:var(--dl-pen-red)}.ring{position:absolute;inset:-3px -4px;width:calc(100% + 8px);height:calc(100% + 6px);pointer-events:none}" +
   ".pair{background:var(--dl-card);border:1.2px solid rgba(127,127,127,.26);border-radius:8px;padding:10px 12px;margin:10px 0}.pair-t{font-weight:700;margin-bottom:6px;font-size:14.5px}.bef{border-left:3px solid var(--dl-pen-red);padding-left:9px;margin:5px 0;color:var(--dl-muted);font-size:14px}.aft{border-left:3px solid var(--dl-pen-green);padding-left:9px;margin:6px 0 2px;font-size:14.2px}" +
   ".walk{background:var(--dl-card);border:1.4px dashed var(--dl-pen-blue);border-radius:9px;padding:11px 13px;margin:12px 0}.walk-in{display:block;margin:6px 0 10px;padding:6px 9px;background:var(--dl-note-y);border-radius:6px;font-size:12.5px;overflow-wrap:anywhere}.w-step{position:relative;padding:4px 0 10px 15px;border-left:2px solid var(--dl-pen-blue);margin-left:5px;font-size:14px}.w-step:last-child{padding-bottom:2px;border-left-color:transparent}.w-step::before{content:'';position:absolute;left:-6px;top:9px;width:10px;height:10px;border-radius:50%;background:var(--dl-pen-blue)}.w-out{display:block;margin-top:3px;font-size:12.2px;color:var(--dl-pen-green);overflow-wrap:anywhere}" +
-  ".ok-bar{background:var(--dl-note-g);border:1.4px solid var(--dl-pen-green);border-radius:8px;padding:9px 12px;font-size:14px;margin:8px 0}" +
+  ".ok-bar{background:var(--dl-note-g);border:1.4px solid var(--dl-pen-green);border-radius:8px;padding:9px 12px;font-size:14px;margin:8px 0}.ok-bar.warning{background:var(--dl-note-y);border-color:var(--dl-amber)}" +
   ".clause{background:var(--dl-card);border:1.3px solid rgba(127,127,127,.28);border-radius:8px;padding:11px 12px;margin:11px 0}.cl-hd{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 8px;margin-bottom:7px}.cl-f{min-width:0;font-weight:700;font-size:13px;color:var(--dl-pen-blue);overflow-wrap:anywhere;word-break:break-word}.cl-b{flex-shrink:0;white-space:nowrap;font-size:11.5px;font-weight:700;padding:1px 8px;border-radius:999px;border:1.2px solid currentColor}.cb-g{color:var(--dl-pen-green);background:var(--dl-note-g)}.cb-b{color:var(--dl-pen-blue);background:var(--dl-band)}.cb-m{color:var(--dl-muted);background:var(--dl-band)}.cl-en{background:var(--dl-band);border:1px solid var(--dl-band-rim);border-radius:6px;padding:8px 10px;margin:6px 0 8px;font-size:12.4px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}.cl-zh{border-left:3px solid var(--dl-pen-green);padding-left:9px;margin:6px 0 4px;font-size:14.2px}.cl-src{font-size:12.6px;color:var(--dl-muted);margin-top:5px}.clause code{overflow-wrap:anywhere;word-break:break-word;white-space:pre-wrap}" +
   ".sig{background:var(--dl-card);border-left:3.5px solid var(--dl-pen-blue);border-radius:5px;padding:7px 10px;margin:7px 0;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}.sig.add{border-color:var(--dl-pen-green)}.sig.rem{border-color:var(--dl-pen-red);text-decoration:line-through}.sig-loc{display:block;font-size:11px;color:var(--dl-muted);margin-top:3px}" +
   ".sticky{position:relative;background:var(--dl-note-y);border:1.3px solid rgba(127,127,127,.35);border-radius:7px;padding:13px 13px 10px;margin:13px 0}.sticky.ret{background:var(--dl-note-r)}.sticky.adp{background:var(--dl-note-g)}.sticky::before{content:'';position:absolute;top:-7px;left:50%;width:54px;height:13px;margin-left:-27px;background:var(--dl-tape);transform:rotate(-1.5deg);border-radius:2px}.st-hd{font-weight:700;padding-right:76px;margin-bottom:4px}.stamp{position:absolute;top:9px;right:10px;transform:rotate(-4deg);border:1.8px solid currentColor;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:700}" +
@@ -72,7 +72,7 @@ const LOCI_CSS =
   ".mono-b{font-size:13px;font-weight:700;fill:var(--dl-ink)}.mono-s{font-size:11.5px;fill:var(--dl-muted)}.svg-desc{font-size:11.5px;fill:var(--dl-ink)}.svg-band{font-size:12px;font-weight:700;fill:var(--dl-pen-blue)}.svg-hit{font-size:11.5px;font-weight:700;fill:var(--dl-pen-green)}.svg-wall{font-size:11.5px;font-weight:700;fill:var(--dl-pen-red)}svg{max-width:100%;height:auto;display:block}" +
   "@media(min-width:900px){body{font-size:16px}main{max-width:1080px;padding:32px 36px 64px}h1{font-size:2rem;margin:14px 0 20px}h2{font-size:1.25rem;margin-top:30px}.strip{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:16px 6px;margin:20px 0}.pair,.clause,.walk{padding:14px 16px}.f-row{font-size:13px}}";
 
-export function renderLociPreviewHtml(input: {
+export function renderArchitecturePreviewHtml(input: {
   title: string;
   current: T.SurfaceSnapshot;
   diff?: T.SurfaceDiff;
@@ -101,7 +101,9 @@ export function renderLociPreviewHtml(input: {
   const autoTrade = diff
     ? apiChangedCount > 0
       ? `公开接口发生 ${apiChangedCount} 处变更（新增 ${diff.added.length} / 调整 ${diff.changed.length} / 移除 ${diff.removed.length}），需重点核对调用方兼容边界。`
-      : "本次聚焦内部架构或治理规则收敛，外部公开接口保持 100% 零变动。"
+      : cur.symbols.length === 0
+        ? "当前配置未提取到公开接口，无法判断 API 变化。"
+        : "已提取的公开接口未检测到变化，请确认公开入口配置覆盖全部对外模块。"
     : "快照模式仅展示当前主干模块边界与接口基线。";
   const autoVer = bench
     ? `配对基准结论：${bench.verdict}（几何平均 ${bench.geomeanSpeedup.toFixed(2)}x，更快 ${bench.faster} 项 / 退化 ${bench.slower} 项）。`
@@ -124,7 +126,9 @@ export function renderLociPreviewHtml(input: {
   const lineDelta = ledger ? `+${ledger.addedLines} / -${ledger.deletedLines}` : `${sloc} SLOC`;
   const apiVal = diff
     ? apiChangedCount === 0
-      ? "0 变动（全兼容）"
+      ? cur.symbols.length === 0
+        ? "未提取到接口"
+        : "0 变动"
       : `+${diff.added.length} / ~${diff.changed.length} / -${diff.removed.length}`
     : `${cur.symbols.length} 项导出`;
   const cell = (k: string, v: string) =>
@@ -218,8 +222,10 @@ export function renderLociPreviewHtml(input: {
         ].join("")
       : el(
           "div",
-          'class="ok-bar"',
-          "公开 API 契约零变动：本次未新增、修改或破坏任何外部导出符号。",
+          cur.symbols.length === 0 ? 'class="ok-bar warning"' : 'class="ok-bar"',
+          cur.symbols.length === 0
+            ? "未提取到公开 API 符号，无法判断接口变化。请检查公开入口配置。"
+            : "已提取的公开 API 符号未检测到变化。请确认公开入口配置覆盖全部对外模块。",
         );
   const snapItems = cur.symbols
     .slice(0, 80)
@@ -387,7 +393,11 @@ export function renderLociPreviewHtml(input: {
   const meta =
     vEl("meta", 'charset="utf-8"') +
     vEl("meta", 'name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"');
-  const hd = el("head", "", meta + el("title", "", esc(input.title)) + el("style", "", LOCI_CSS));
+  const hd = el(
+    "head",
+    "",
+    meta + el("title", "", esc(input.title)) + el("style", "", PREVIEW_CSS),
+  );
   return `${O}!doctype html${C}${el("html", 'lang="zh-CN"', hd + el("body", "", main + el("script", "", js)))}`;
 }
 
@@ -409,7 +419,7 @@ export async function buildRepositoryPreview(repoRoot: string, raw?: PreviewOpti
   const rep = bd ? await generateBundleReport(resolve(repoRoot, bd)) : null;
   const bench = rep ? { ...rep.summary, svg: rep.comparisonSvg } : undefined;
   const title = rawT ?? `${basename(resolve(repoRoot))}${pr ? ` · PR #${pr}` : ""}`;
-  const html = renderLociPreviewHtml({
+  const html = renderArchitecturePreviewHtml({
     title,
     current: surf.current,
     diff: surf.diff,

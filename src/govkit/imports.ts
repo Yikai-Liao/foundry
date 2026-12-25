@@ -208,7 +208,7 @@ export function checkBoundariesForFile(path: string, source: string, policy: Pol
   return diagnostics;
 }
 
-function resolveTsTarget(
+export function resolveTsTarget(
   dir: string,
   specifier: string,
   has: (path: string) => boolean,

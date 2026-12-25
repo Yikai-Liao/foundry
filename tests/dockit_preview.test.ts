@@ -10,7 +10,7 @@ import { test } from "node:test";
 import * as D from "../src/dockit/index.ts";
 
 const [O, C] = ["\x3c", "\x3e"];
-test("dockit renders Chinese mobile Loci sketch HTML under 60 KB, escapes XSS, and avoids overlap", async () => {
+test("dockit renders Chinese mobile architecture HTML under 60 KB, escapes XSS, and avoids overlap", async () => {
   for (const bad of [
     { prNumber: 0 },
     { prNumber: -1 },
@@ -45,7 +45,7 @@ test("dockit renders Chinese mobile Loci sketch HTML under 60 KB, escapes XSS, a
     svg,
   };
   const title = `演示 ${O}script${C}alert(1)${O}/script${C}`;
-  const html = D.renderLociPreviewHtml({
+  const html = D.renderArchitecturePreviewHtml({
     title,
     current,
     bench,
@@ -138,7 +138,6 @@ test("dockit renders Chinese mobile Loci sketch HTML under 60 KB, escapes XSS, a
     'onload="evil()"',
     `${O}img onerror`,
     "Public API & Parameter Contracts",
-    "Loci sketchnote architecture & contract sheet",
   ])
     assert.equal(html.includes(bad), false, `unexpected bad token: ${bad}`);
   const [tmp, out] = [await mkdtemp(join(tmpdir(), "dp-")), "out/p.html"];
@@ -159,4 +158,15 @@ test("dockit renders Chinese mobile Loci sketch HTML under 60 KB, escapes XSS, a
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
+});
+
+test("dockit marks an empty public API extraction as unverified", () => {
+  const html = D.renderArchitecturePreviewHtml({
+    title: "Empty API surface",
+    current: { symbols: [], modules: [], edges: [] },
+    diff: { ...D.diffPublicSymbols([], []), addedEdges: [], removedEdges: [] },
+  });
+  assert.ok(html.includes("未提取到公开 API 符号，无法判断接口变化"));
+  assert.ok(html.includes("未提取到接口"));
+  assert.equal(html.includes("全兼容"), false);
 });
