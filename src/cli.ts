@@ -32,8 +32,10 @@ import {
 import { type ScaffoldLang, scaffoldRepository } from "./bootstrap/scaffold.ts";
 import {
   checkDcoCommits,
+  checkPolicyMonotonicity,
   checkPrTitle,
   checkRepositoryGovernance,
+  checkRepositoryWorkflowPins,
   computeCoreCodeDelta,
   detectTrustedFileChanges,
   formatCodeDeltaTable,
@@ -53,15 +55,41 @@ export function createProgram(): Command {
     .command("check")
     .description("Run govkit AST boundaries, lint-suppression, SPDX, pin-sync & symlink checks")
     .option("--cwd <dir>", "repository root directory")
-    .action(async (opts: { cwd?: string }) => {
-      const root = opts.cwd ? resolve(opts.cwd) : await repositoryRoot();
-      const report = await checkRepositoryGovernance(root);
-      console.log(JSON.stringify(report));
-      if (!report.ok) {
-        for (const d of report.diagnostics) console.error(d);
-        process.exitCode = 1;
-      }
-    });
+    .option("--base <ref>", "enforce base-authority monotonic policy comparison against <ref>")
+    .option(
+      "--head <ref>",
+      "optional head git ref for monotonic comparison (default: working tree)",
+    )
+    .option("--workflow-pins", "verify GitHub workflow/action SHA pinning")
+    .action(
+      async (opts: { cwd?: string; base?: string; head?: string; workflowPins?: boolean }) => {
+        const root = opts.cwd ? resolve(opts.cwd) : await repositoryRoot();
+        const report = await checkRepositoryGovernance(root);
+        const diagnostics = [...report.diagnostics];
+        const policy = loadPolicy(root);
+        if (opts.workflowPins || policy.pins.workflow_sha) {
+          diagnostics.push(
+            ...(await checkRepositoryWorkflowPins(root, {
+              requireAllSha: policy.pins.workflow_sha,
+            })),
+          );
+        }
+        if (opts.base) {
+          const mono = await checkPolicyMonotonicity(root, opts.base, opts.head);
+          for (const v of mono.violations) {
+            diagnostics.push(
+              `policy.toml:1:1 [monotonic-policy:${v.kind}] ${v.rule}: ${v.message}`,
+            );
+          }
+        }
+        const merged = { ...report, ok: diagnostics.length === 0, diagnostics };
+        console.log(JSON.stringify(merged));
+        if (!merged.ok) {
+          for (const d of merged.diagnostics) console.error(d);
+          process.exitCode = 1;
+        }
+      },
+    );
 
   program
     .command("code [baseline]")

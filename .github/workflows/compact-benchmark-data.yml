@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: BSD-2-Clause
+name: Reusable Benchmark-Data Compaction
+
+on:
+  workflow_call:
+    inputs:
+      namespace:
+        type: string
+        default: ""
+      idle-days:
+        type: string
+        default: "7"
+      foundry-ref:
+        type: string
+        default: "f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f"
+
+permissions:
+  contents: write
+
+jobs:
+  compact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: foundry-benchmark-data-${{ github.repository }}-${{ inputs.namespace || 'default' }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - id: activity
+        uses: Yikai-Liao/foundry/.github/actions/check-activity@f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f
+        with:
+          idle-days: ${{ inputs.idle-days }}
+      - name: Compact orphan benchmark-data branch with compare-and-retry
+        if: steps.activity.outputs.active == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          work_root="$(mktemp -d "${RUNNER_TEMP}/compact-bench-data.XXXXXX")"
+          trap 'rm -rf "$work_root"' EXIT
+          repo_dir="${work_root}/repo"
+
+          for attempt in 1 2 3 4; do
+            rm -rf "$repo_dir"
+            git init -q "$repo_dir"
+            cd "$repo_dir"
+            git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+            status=0
+            git ls-remote --exit-code --heads origin benchmark-data >/dev/null 2>&1 || status=$?
+            if [ "$status" -eq 2 ]; then
+              echo "benchmark-data branch does not exist; nothing to compact."
+              exit 0
+            elif [ "$status" -ne 0 ]; then
+              exit 1
+            fi
+
+            git fetch --depth=2 origin benchmark-data
+            before_sha="$(git rev-parse FETCH_HEAD)"
+            parent_count="$(git rev-list --count FETCH_HEAD)"
+            if [ "$parent_count" -le 1 ]; then
+              echo "benchmark-data already compacted (1 commit)."
+              exit 0
+            fi
+
+            git checkout -f -B benchmark-data "$before_sha"
+            before_tree="$(git rev-parse 'HEAD^{tree}')"
+
+            git checkout --orphan benchmark-data-compact
+            git add -A
+            git commit -s -m "chore(bench): compact benchmark-data snapshot (${before_sha:0:7})"
+            after_tree="$(git rev-parse 'HEAD^{tree}')"
+
+            if [ "$before_tree" != "$after_tree" ]; then
+              echo "Compaction tree mismatch: before=${before_tree} after=${after_tree}" >&2
+              exit 1
+            fi
+
+            if git push --force-with-lease="refs/heads/benchmark-data:${before_sha}" origin HEAD:refs/heads/benchmark-data; then
+              echo "Compacted benchmark-data safely (tree=${after_tree})."
+              exit 0
+            fi
+            [ "$attempt" != 4 ] || exit 1
+            sleep "$attempt"
+          done

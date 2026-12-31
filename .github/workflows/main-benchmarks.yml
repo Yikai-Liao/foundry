@@ -29,7 +29,7 @@ on:
         default: 9
       foundry-ref:
         type: string
-        default: main
+        default: "f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f"
 permissions:
   contents: write
 jobs:
@@ -100,7 +100,7 @@ jobs:
           PY_VER: ${{ inputs.python-version }}
         run: |
           if [ -n "$PY_VER" ]; then uv python install "$PY_VER"; else uv python install; fi
-      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f
         with:
           foundry-ref: ${{ inputs.foundry-ref }}
           with-bun: "false"
@@ -164,7 +164,7 @@ jobs:
           PY_VER: ${{ inputs.python-version }}
         run: |
           if [ -n "$PY_VER" ]; then uv python install "$PY_VER"; else uv python install; fi
-      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f
         with:
           foundry-ref: ${{ inputs.foundry-ref }}
           with-bun: "false"
@@ -187,12 +187,15 @@ jobs:
     needs: [prepare, measure]
     if: ${{ needs.measure.result == 'success' }}
     runs-on: ${{ inputs.runner }}
+    concurrency:
+      group: foundry-benchmark-data-${{ github.repository }}-${{ inputs.namespace || 'default' }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f
         with:
           foundry-ref: ${{ inputs.foundry-ref }}
           with-bun: "false"
@@ -208,7 +211,7 @@ jobs:
       - name: Merge main shards
         run: |
           foundry continuous merge-main --prepared bench/results/prepared-main --shards bench/results/main-shards --shard-prefix "${{ needs.prepare.outputs.prep_id }}" --out bench/results/main-peers
-      - uses: Yikai-Liao/foundry/.github/actions/push-benchmark-data@main
+      - uses: Yikai-Liao/foundry/.github/actions/push-benchmark-data@f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f
         with:
           bundle-dir: bench/results/main-peers
           namespace: ${{ inputs.namespace }}

@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: BSD-2-Clause
+name: Check Repository Activity
+description: Auto-pause scheduled workflows on public cloud runners when the repository has had no commits within idle-days.
+inputs:
+  idle-days:
+    description: "Number of consecutive days without commits before pausing scheduled runs"
+    required: false
+    default: "7"
+  ref:
+    description: "Git ref to inspect for latest commit timestamp"
+    required: false
+    default: "HEAD"
+outputs:
+  active:
+    description: "'true' if the workflow should run, 'false' if idle auto-pause triggered"
+    value: ${{ steps.check.outputs.active }}
+  reason:
+    description: "Human-readable decision reason"
+    value: ${{ steps.check.outputs.reason }}
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        IDLE_DAYS: ${{ inputs.idle-days }}
+        TARGET_REF: ${{ inputs.ref }}
+        EVENT_NAME: ${{ github.event_name }}
+      run: |
+        set -euo pipefail
+        if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+          echo "active=true" >> "$GITHUB_OUTPUT"
+          echo "reason=manual workflow_dispatch override" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if ! [[ "$IDLE_DAYS" =~ ^[0-9]+$ ]] || [ "$IDLE_DAYS" -le 0 ]; then
+          echo "Invalid idle-days: $IDLE_DAYS" >&2
+          exit 1
+        fi
+        last_ts=$(git log -1 --format=%ct "$TARGET_REF")
+        now_ts=$(date +%s)
+        age_sec=$(( now_ts - last_ts ))
+        limit_sec=$(( IDLE_DAYS * 86400 ))
+        if [ "$age_sec" -le "$limit_sec" ]; then
+          echo "active=true" >> "$GITHUB_OUTPUT"
+          echo "reason=last commit $(( age_sec / 3600 ))h ago (<= ${IDLE_DAYS}d)" >> "$GITHUB_OUTPUT"
+        else
+          echo "active=false" >> "$GITHUB_OUTPUT"
+          echo "reason=idle for $(( age_sec / 86400 ))d (> ${IDLE_DAYS}d); skipping scheduled run" >> "$GITHUB_OUTPUT"
+        fi
