@@ -157,6 +157,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BENCH_LANG: ${{ inputs.language }}
           BENCH_PLAN: ${{ inputs.plan }}
+          FOUNDRY_BENCH_LANE: ${{ steps.lane.outputs.label }}
           FOUNDRY_PYTHON_VERSION: ${{ inputs.python-version }}
           CC: clang
           CXX: clang++

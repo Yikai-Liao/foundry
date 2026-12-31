@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 import assert from "node:assert/strict";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   assertComparableAbiLanes,
   catalogSchema,
+  createBuildProvenance,
   evaluateDeterministicMetrics,
 } from "../src/benchkit/index.ts";
 
@@ -96,4 +100,54 @@ test("evaluateDeterministicMetrics enforces max_regression and collector provena
     { alloc_bytes: { value: 1024, unit: "bytes", collector: "mimalloc@2" } },
   );
   assert.equal(incomp.status, "incomparable");
+});
+
+test("createBuildProvenance prefers catalog abi_lane over FOUNDRY_BENCH_LANE fallback", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "abi-lane-prov-"));
+  const prevEnv = process.env.FOUNDRY_BENCH_LANE;
+  try {
+    const worker = join(dir, "worker");
+    await writeFile(worker, "#!/usr/bin/env sh\nexit 0\n");
+    await chmod(worker, 0o755);
+
+    process.env.FOUNDRY_BENCH_LANE = "env-lane";
+    const explicit = await createBuildProvenance({
+      commit: "a".repeat(40),
+      dirty: false,
+      sourceSha256: "b".repeat(64),
+      binaryPath: worker,
+      abi_lane: "py315t",
+      compiler: "mock",
+      flags: "",
+      isa: "generic",
+    });
+    assert.equal(explicit.abi_lane, "py315t");
+
+    const fromEnv = await createBuildProvenance({
+      commit: "a".repeat(40),
+      dirty: false,
+      sourceSha256: "b".repeat(64),
+      binaryPath: worker,
+      compiler: "mock",
+      flags: "",
+      isa: "generic",
+    });
+    assert.equal(fromEnv.abi_lane, "env-lane");
+
+    delete process.env.FOUNDRY_BENCH_LANE;
+    const omitted = await createBuildProvenance({
+      commit: "a".repeat(40),
+      dirty: false,
+      sourceSha256: "b".repeat(64),
+      binaryPath: worker,
+      compiler: "mock",
+      flags: "",
+      isa: "generic",
+    });
+    assert.equal(omitted.abi_lane, undefined);
+  } finally {
+    if (prevEnv === undefined) delete process.env.FOUNDRY_BENCH_LANE;
+    else process.env.FOUNDRY_BENCH_LANE = prevEnv;
+    await rm(dir, { recursive: true, force: true });
+  }
 });
