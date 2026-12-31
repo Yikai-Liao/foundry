@@ -24,15 +24,13 @@ on:
         default: ""
       publish:
         type: boolean
-        default: true
+        default: false
       foundry-ref:
         type: string
         default: "main"
 
 permissions:
-  contents: write
-  checks: write
-  pull-requests: write
+  contents: read
 
 jobs:
   prepare:

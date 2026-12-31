@@ -318,7 +318,8 @@ const mutations: Array<
   [
     "binary",
     (m) => {
-      m.builds.current!.artifact_sha256 = "bad";
+      const cur = m.builds.current;
+      if (cur && "artifact_sha256" in cur) cur.artifact_sha256 = "bad";
     },
     /SHA-256 mismatch/,
   ],

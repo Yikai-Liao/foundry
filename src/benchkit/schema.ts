@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 import { z } from "zod";
-import { artifactManifestSchema } from "./fingerprint.ts";
+import { artifactManifestSchema, verifyArtifactFingerprint } from "./fingerprint.ts";
 import { executionSchema, splitCaseId } from "./schema-case.ts";
 
 export * from "./schema-case.ts";
@@ -201,25 +201,30 @@ export type WorkerInfoReply = z.infer<typeof workerInfoReplySchema>;
 export type WorkerCaseDescriptor = z.infer<typeof workerCaseDescriptorSchema>;
 export type WorkerBatchReply = z.infer<typeof workerBatchReplySchema>;
 
-export const buildProvenanceSchema = z.strictObject({
+const modernBuild = z.strictObject({
   commit: nonempty,
   commit_time: z.string().optional(),
   dirty: z.boolean(),
   source_sha256: nonempty,
   artifact_sha256: nonempty,
-  artifact_manifest: artifactManifestSchema.optional(),
+  artifact_manifest: artifactManifestSchema,
   compiler: nonempty,
   flags: z.string(),
   isa: nonempty,
 });
 
 // A v1 binary digest identifies archived data only; never use it to prepare a new worker.
-const legacyBuild = buildProvenanceSchema
+const legacyBuild = modernBuild
   .omit({ artifact_sha256: true, artifact_manifest: true })
-  .extend({ binary_sha256: nonempty })
-  .transform(({ binary_sha256, ...rest }) =>
-    buildProvenanceSchema.parse({ ...rest, artifact_sha256: binary_sha256 }),
-  );
+  .extend({ binary_sha256: nonempty });
+
+export const buildProvenanceSchema = modernBuild.superRefine((build, ctx) => {
+  try {
+    verifyArtifactFingerprint(build.artifact_manifest, build.artifact_sha256);
+  } catch (error) {
+    ctx.addIssue({ code: "custom", message: String(error), path: ["artifact_sha256"] });
+  }
+});
 export const archivedBuildsSchema = z.record(
   z.string(),
   z.union([buildProvenanceSchema, legacyBuild]),

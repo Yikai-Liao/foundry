@@ -115,6 +115,11 @@ export async function mergeShardBundles(
     for (const revision of ["baseline", "current"]) {
       const build = builds[revision];
       if (!build) continue;
+      if (!("artifact_sha256" in build)) {
+        throw new Error(
+          `Legacy binary_sha256 build (${revision}) cannot verify a live prepared tree`,
+        );
+      }
       const worker = join(expected.preparedDir, "bin", revision, "worker");
       verifyArtifactFingerprint(await artifactManifest(worker), build.artifact_sha256);
     }
@@ -136,7 +141,7 @@ export async function mergeShardBundles(
 
   for (const { manifest, records } of loaded) {
     for (const build of Object.values(manifest.builds)) {
-      if (build.artifact_manifest) {
+      if ("artifact_manifest" in build) {
         verifyArtifactFingerprint(build.artifact_manifest, build.artifact_sha256);
       }
     }

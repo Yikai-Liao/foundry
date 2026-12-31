@@ -150,9 +150,37 @@ test("uv main and paired preparation seal after inventory and both reject tamper
     const opts = { preparedDir, outDir, shardSpec: "1/1" };
     await measure(opts);
     const { manifest } = await readRunBundle(outDir);
-    assert.equal(manifest.builds.current?.artifact_sha256, build.artifact_sha256);
+    const cur = manifest.builds.current;
+    assert.ok(cur && "artifact_sha256" in cur);
+    assert.equal(cur.artifact_sha256, build.artifact_sha256);
     assert.doesNotMatch(await readFile(join(outDir, "manifest.json"), "utf8"), /binary_sha256/);
     await writeFile(join(preparedDir, "bin", revision, extension), "tampered");
     await assert.rejects(measure({ ...opts, outDir: `${outDir}-bad` }), /SHA-256 mismatch/);
   }
+});
+
+test("modern provenance rejects missing artifact_manifest and legacy binary_sha256 is not promoted", async () => {
+  const { archivedBuildsSchema, buildProvenanceSchema } = await import("../src/benchkit/schema.ts");
+  const base = {
+    commit: "deadbeef",
+    dirty: false,
+    source_sha256: "src-sha",
+    compiler: "clang++",
+    flags: "-O3",
+    isa: "x86_64",
+  };
+  assert.throws(() => buildProvenanceSchema.parse({ ...base, artifact_sha256: "a".repeat(64) }));
+  const parsed = archivedBuildsSchema.parse({
+    current: { ...base, binary_sha256: "b".repeat(64) },
+  });
+  assert.ok(parsed.current && "binary_sha256" in parsed.current);
+  assert.ok(!("artifact_sha256" in parsed.current));
+});
+
+test("pr-benchmarks.yml requires only read permissions so fork/read-only callers can evaluate", async () => {
+  const wf = await readFile(
+    new URL("../.github/workflows/pr-benchmarks.yml", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(wf, /^\s*(contents|checks|pull-requests):\s*write\b/m);
 });
