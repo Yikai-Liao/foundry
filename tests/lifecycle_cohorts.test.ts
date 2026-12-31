@@ -7,7 +7,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { deriveCohorts, deriveCohortsFromSummary } from "../src/benchkit/cohorts.ts";
-import { publishContinuousPr } from "../src/benchkit/continuous.ts";
+import {
+  evaluateContinuousPr,
+  publishContinuousPr,
+  publishVerdict,
+} from "../src/benchkit/continuous.ts";
 import type { OctokitClient } from "../src/benchkit/github.ts";
 import { generateBundleReport } from "../src/benchkit/report.ts";
 import { cohortSummarySchema, manifestSchema } from "../src/benchkit/schema.ts";
@@ -484,6 +488,92 @@ describe("persisted lifecycle report verdicts", () => {
 });
 
 describe("continuous lifecycle verdict persistence", () => {
+  it("persists regression before read-only publication, and exits 1 without a token", async () => {
+    await withDirectory(async (root) => {
+      const shardsDir = join(root, "shard");
+      const outDir = join(root, "report");
+      const manifest = await bundle(shardsDir, "paired-revisions", [
+        { name: "slower", ratio: 1.3 },
+      ]);
+      const sha = manifest.builds.current!.commit;
+      const old = { ...process.env };
+      try {
+        delete process.env.GITHUB_TOKEN;
+        process.env.GITHUB_REPOSITORY = "o/r";
+        process.env.GITHUB_STEP_SUMMARY = join(root, "step.md");
+        const result = await evaluateContinuousPr({ shardsDir, outDir });
+        await assert.rejects(readFile(process.env.GITHUB_STEP_SUMMARY), /ENOENT/);
+        const verdictFile = join(outDir, "verdict.json");
+        const evidence = await readFile(verdictFile, "utf8");
+        assert.equal(JSON.parse(evidence).verdict, "regression");
+        const cliResult = spawnSync(
+          "bun",
+          [
+            cli,
+            "continuous",
+            "publish-pr",
+            "--shards",
+            shardsDir,
+            "--out",
+            outDir,
+            "--sha",
+            sha,
+            "--publish",
+          ],
+          {
+            encoding: "utf8",
+            env: { ...process.env, FOUNDRY_SHARD_PREFIX: "" },
+          },
+        );
+        assert.equal(cliResult.status, 1);
+        assert.equal(JSON.parse(cliResult.stdout).verdict, "regression");
+        assert.match(cliResult.stderr, /warn.*GITHUB_TOKEN/);
+        process.env.GITHUB_TOKEN = "read-only";
+        const conclusions: string[] = [];
+        const denied = async () => {
+          throw new Error("403: read-only");
+        };
+        const octokit = {
+          rest: {
+            git: { listMatchingRefs: denied },
+            checks: {
+              create: async ({ conclusion }: { conclusion: string }) => {
+                conclusions.push(conclusion);
+                await denied();
+              },
+            },
+          },
+        } as unknown as OctokitClient;
+        await publishVerdict(result, { sha, octokit });
+        assert.deepEqual(conclusions, ["failure"]);
+        assert.equal(await readFile(verdictFile, "utf8"), evidence);
+        assert.equal(result.verdict, "regression");
+        for (const verdict of ["no-baseline", "inconclusive"]) {
+          delete process.env.GITHUB_TOKEN;
+          const dir = join(root, verdict);
+          const neutral = await evaluateContinuousPr({
+            outDir: dir,
+            noBaseline: verdict === "no-baseline",
+            inconclusive: verdict === "inconclusive",
+          });
+          for (const file of ["verdict.json", "summary.json"]) {
+            assert.equal(JSON.parse(await readFile(join(dir, file), "utf8")).verdict, verdict);
+          }
+          assert.ok(
+            (await readFile(join(dir, "report.md"), "utf8")).includes(verdict.toUpperCase()),
+          );
+          process.env.GITHUB_TOKEN = "read-only";
+          await publishVerdict(neutral, { sha, octokit });
+        }
+        assert.deepEqual(conclusions, ["failure", "neutral", "neutral"]);
+      } finally {
+        for (const key of ["GITHUB_TOKEN", "GITHUB_REPOSITORY", "GITHUB_STEP_SUMMARY"]) {
+          if (old[key] === undefined) delete process.env[key];
+          else process.env[key] = old[key];
+        }
+      }
+    });
+  });
   for (const phase of ["explore", "refactor", "ratchet"] as Phase[]) {
     for (const scenario of scenarios) {
       it(`${phase} publishes ${scenario.name} with a stable chart verdict using mocked GitHub`, async () => {

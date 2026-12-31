@@ -3,6 +3,7 @@
 export * from "./bundle.ts";
 export * from "./cohorts.ts";
 export * from "./continuous.ts";
+export * from "./fingerprint.ts";
 export * from "./github.ts";
 export * from "./history.ts";
 export * from "./host.ts";

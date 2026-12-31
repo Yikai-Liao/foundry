@@ -3,7 +3,10 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { artifactManifest, verifyArtifactFingerprint } from "./fingerprint.ts";
 import {
+  type ArchivedBuilds,
+  archivedBuildsSchema,
   manifestSchema,
   type RunManifest,
   type SampleRecord,
@@ -86,7 +89,8 @@ export async function discoverShardBundles(
 export interface PreparedExpectation {
   shardCount: number;
   caseIds: readonly string[];
-  builds: RunManifest["builds"];
+  builds: ArchivedBuilds;
+  preparedDir?: string;
   headSha?: string;
   requireAslrDisabled?: boolean;
 }
@@ -105,10 +109,25 @@ export async function mergeShardBundles(
     throw new Error(`Expected ${expectedCount} shards, found ${loaded.length}`);
   }
 
+  const builds = expected ? archivedBuildsSchema.parse(expected.builds) : first.builds;
+  // CI merge downloads the prepared metadata and a tarball, not an extracted tree.
+  if (expected?.preparedDir && existsSync(join(expected.preparedDir, "bin"))) {
+    for (const revision of ["baseline", "current"]) {
+      const build = builds[revision];
+      if (!build) continue;
+      if (!("artifact_sha256" in build)) {
+        throw new Error(
+          `Legacy binary_sha256 build (${revision}) cannot verify a live prepared tree`,
+        );
+      }
+      const worker = join(expected.preparedDir, "bin", revision, "worker");
+      verifyArtifactFingerprint(await artifactManifest(worker), build.artifact_sha256);
+    }
+  }
   const canonicalMeta = JSON.stringify({
     project: first.project,
     plan: first.plan,
-    builds: expected?.builds ?? first.builds,
+    builds,
     operations: first.operations,
     implementations: first.implementations,
     code_delta: first.code_delta,
@@ -121,6 +140,11 @@ export async function mergeShardBundles(
   const mergedRecords: SampleRecord[] = [];
 
   for (const { manifest, records } of loaded) {
+    for (const build of Object.values(manifest.builds)) {
+      if ("artifact_manifest" in build) {
+        verifyArtifactFingerprint(build.artifact_manifest, build.artifact_sha256);
+      }
+    }
     const thisMeta = JSON.stringify({
       project: manifest.project,
       plan: manifest.plan,

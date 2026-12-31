@@ -1,23 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { getOctokit } from "@actions/github";
-import { discoverShardBundles, mergeShardBundles, readRunBundle } from "./bundle.ts";
-import {
-  type OctokitClient,
-  publishBenchmarkImages,
-  publishCheckRun,
-  publishPrComment,
-  qualifyProjectLane,
-} from "./github.ts";
-import { diagnostic } from "./process.ts";
+import { mergeShardBundles, readRunBundle } from "./bundle.ts";
+import { artifactManifest, verifyArtifactFingerprint } from "./fingerprint.ts";
 import { generateBundleReport } from "./report.ts";
+
 import { queryWorkerInventory, runPairedRevisions, runPeerBlocks } from "./runner.ts";
 import {
   type BuildProvenance,
+  buildProvenanceSchema,
   type Catalog,
   catalogSchema,
   type Plan,
@@ -36,6 +29,9 @@ import {
   resolveCommitMeta,
   withBaselineSnapshot,
 } from "./workspace.ts";
+
+export { publishContinuousPr, publishVerdict } from "./publish.ts";
+export { type ContinuousVerdict, evaluateContinuousPr } from "./verdict.ts";
 
 export type PreparedPairResult =
   | { kind: "no-baseline"; catalog: Catalog; plan: Plan }
@@ -112,28 +108,42 @@ export async function buildRevisionPair(params: {
     baseWorker,
     currWorker,
     builds: {
-      baseline: createBuildProvenance({
+      baseline: await createBuildProvenance({
         commit: baseMeta.sha,
         commit_time: baseMeta.time,
         dirty: false,
         sourceSha256: baseBuild.sourceSha256,
-        binarySha256: baseBuild.binarySha256,
+        binaryPath: baseBuild.binaryPath,
         compiler: baseInv.info.compiler,
         flags: baseInv.info.flags,
         isa: baseInv.info.isa,
       }),
-      current: createBuildProvenance({
+      current: await createBuildProvenance({
         commit: headMeta.sha,
         commit_time: headMeta.time,
         dirty,
         sourceSha256: currBuild.sourceSha256,
-        binarySha256: currBuild.binarySha256,
+        binaryPath: currBuild.binaryPath,
         compiler: currInv.info.compiler,
         flags: currInv.info.flags,
         isa: currInv.info.isa,
       }),
     },
   };
+}
+
+async function stageWorker(
+  { preparedDir, outDir }: { preparedDir: string; outDir: string },
+  revision: "baseline" | "current",
+  build: BuildProvenance,
+): Promise<string> {
+  if (build.artifact_manifest)
+    verifyArtifactFingerprint(build.artifact_manifest, build.artifact_sha256);
+  const dir = join(outDir, "bin", revision);
+  await cp(join(preparedDir, "bin", revision), dir, { recursive: true, verbatimSymlinks: true });
+  const worker = join(dir, "worker");
+  verifyArtifactFingerprint(await artifactManifest(worker), build.artifact_sha256);
+  return worker;
 }
 
 export async function runContinuousMeasure(params: {
@@ -151,16 +161,12 @@ export async function runContinuousMeasure(params: {
   const allCases: WorkerCaseDescriptor[] = prep.cases;
   const subset = shardCases(allCases, index, count);
 
-  const baseWorker = join(params.outDir, "bin/baseline/worker");
-  const currWorker = join(params.outDir, "bin/current/worker");
-  await cp(join(params.preparedDir, "bin/baseline"), join(params.outDir, "bin/baseline"), {
-    recursive: true,
-  });
-  await cp(join(params.preparedDir, "bin/current"), join(params.outDir, "bin/current"), {
-    recursive: true,
-  });
-  await chmod(baseWorker, 0o755);
-  await chmod(currWorker, 0o755);
+  const builds = {
+    baseline: buildProvenanceSchema.parse(prep.builds.baseline),
+    current: buildProvenanceSchema.parse(prep.builds.current),
+  };
+  const baseWorker = await stageWorker(params, "baseline", builds.baseline);
+  const currWorker = await stageWorker(params, "current", builds.current);
 
   await runPairedRevisions({
     outDir: params.outDir,
@@ -169,7 +175,7 @@ export async function runContinuousMeasure(params: {
     cases: subset,
     baselineWorkerPath: baseWorker,
     currentWorkerPath: currWorker,
-    builds: prep.builds,
+    builds,
     requireAslrOff: params.requireAslrOff,
     codeDelta: prep.codeDelta as RunManifest["code_delta"],
     trustedChanges: prep.trustedChanges,
@@ -219,12 +225,12 @@ export async function prepareContinuousMain(params: {
   }
   const head = await resolveCommitMeta(params.repoRoot, "HEAD", true);
   const dirty = await isGitDirty(params.repoRoot);
-  const build = createBuildProvenance({
+  const build = await createBuildProvenance({
     commit: head.sha,
     commit_time: head.time,
     dirty,
     sourceSha256: built.sourceSha256,
-    binarySha256: built.binarySha256,
+    binaryPath: built.binaryPath,
     compiler: inventory.info.compiler,
     flags: inventory.info.flags,
     isa: inventory.info.isa,
@@ -276,23 +282,7 @@ export async function runContinuousMainMeasure(params: {
   const allCases = prep.cases as WorkerCaseDescriptor[];
   if (count !== prep.shardCount) throw new Error("Shard count does not match prepared-main.json");
   const subset = shardCases(allCases, index, count);
-  const workerPath = join(params.outDir, "bin/current/worker");
-  await mkdir(join(params.outDir, "bin/current"), { recursive: true });
-  await cp(join(params.preparedDir, "bin/current"), join(params.outDir, "bin/current"), {
-    recursive: true,
-  });
-  await chmod(workerPath, 0o755);
-  const actualSha = createHash("sha256")
-    .update(await readFile(workerPath))
-    .digest("hex");
-  if (actualSha !== prep.build.binary_sha256) {
-    throw new Error(
-      "Prepared worker binary SHA-256 mismatch: expected " +
-        prep.build.binary_sha256 +
-        ", got " +
-        actualSha,
-    );
-  }
+  const workerPath = await stageWorker(params, "current", prep.build);
   const manifest = await runPeerBlocks({
     outDir: params.outDir,
     catalog,
@@ -357,9 +347,7 @@ export async function mergeContinuousMain(params: {
     if (JSON.stringify(manifest.shard.all_cases) !== JSON.stringify(expectedCases)) {
       throw new Error(`Shard ${dir} all_cases does not match prepared-main.json`);
     }
-    if (manifest.builds.current?.binary_sha256 !== prep.build.binary_sha256) {
-      throw new Error(`Shard ${dir} binary provenance does not match prepared-main.json`);
-    }
+
     const expected = shardCases(prep.cases, manifest.shard.index, prep.shardCount).map((c) => c.id);
     if (JSON.stringify(manifest.cases.map((c) => c.id)) !== JSON.stringify(expected)) {
       throw new Error(`Shard ${dir} cases do not match deterministic shard assignment`);
@@ -373,127 +361,8 @@ export async function mergeContinuousMain(params: {
     shardCount: prep.shardCount,
     caseIds: expectedCases,
     builds: { current: prep.build },
+    preparedDir: params.preparedDir,
   });
   const report = await generateBundleReport(params.outDir, { phase: prep.phase });
   return { measured: report.summary.measured, verdict: report.summary.verdict };
-}
-
-export async function publishContinuousPr(params: {
-  preparedDir?: string;
-  shardsDir?: string;
-  shardPrefix?: string;
-  lane?: string;
-  noBaseline?: boolean;
-  projectFallback?: string;
-  outDir: string;
-  prNumber?: number;
-  sha?: string;
-  publish: boolean;
-  octokit?: OctokitClient;
-}): Promise<{ verdict: "pass" | "regression" | "neutral"; slower: number }> {
-  const token = process.env.GITHUB_TOKEN;
-  const repoEnv = process.env.GITHUB_REPOSITORY;
-  const lane = params.lane ?? process.env.FOUNDRY_BENCH_LANE;
-  const shardPrefix = params.shardPrefix ?? process.env.FOUNDRY_SHARD_PREFIX;
-
-  if (params.noBaseline) {
-    if (params.publish && token && repoEnv && params.sha && params.projectFallback) {
-      const [owner, repo] = repoEnv.split("/") as [string, string];
-      const { displayProject } = qualifyProjectLane(params.projectFallback, lane);
-      await publishCheckRun({
-        octokit: getOctokit(token),
-        owner,
-        repo,
-        project: displayProject,
-        sha: params.sha,
-        conclusion: "neutral",
-        title: "No comparable baseline at merge-base",
-        summary: "Library paths did not exist or shared zero benchmark cases at merge-base.",
-      });
-    }
-    return { verdict: "neutral", slower: 0 };
-  }
-
-  if (!params.shardsDir) throw new Error("--shards directory is required");
-  await mkdir(params.outDir, { recursive: true });
-
-  const prep = params.preparedDir
-    ? JSON.parse(await readFile(join(params.preparedDir, "prepared.json"), "utf8"))
-    : undefined;
-
-  const shardDirs = await discoverShardBundles(params.shardsDir, shardPrefix);
-  await mergeShardBundles(
-    shardDirs,
-    params.outDir,
-    prep
-      ? {
-          shardCount: prep.shardCount,
-          caseIds: (prep.cases as { id: string }[]).map((c) => c.id),
-          builds: prep.builds,
-          headSha: params.sha,
-          requireAslrDisabled: true,
-        }
-      : undefined,
-  );
-
-  const phase = prep?.phase as "explore" | "refactor" | "ratchet" | undefined;
-  let { summary, markdown, comparisonSvg } = await generateBundleReport(params.outDir, { phase });
-
-  if (params.publish && token && repoEnv && params.sha) {
-    const [owner, repo] = repoEnv.split("/") as [string, string];
-    const octokit = params.octokit ?? getOctokit(token);
-    const { displayProject, storageProject } = qualifyProjectLane(summary.project.id, lane);
-    let chartUrl: string | undefined;
-    try {
-      const urls = await publishBenchmarkImages({
-        octokit,
-        owner,
-        repo,
-        project: storageProject,
-        sha: params.sha,
-        prNumber: params.prNumber,
-        images: [{ name: "comparison", svg: comparisonSvg }],
-      });
-      chartUrl = urls.comparison;
-    } catch (err) {
-      diagnostic(
-        `[warn] Failed to publish benchmark SVG image (Check Run & PR comment still proceed): ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-    if (chartUrl) {
-      ({ summary, markdown } = await generateBundleReport(params.outDir, {
-        phase,
-        chartUrls: { comparison: chartUrl },
-      }));
-    }
-    if (params.prNumber) {
-      await publishPrComment({
-        octokit,
-        owner,
-        repo,
-        prNumber: params.prNumber,
-        project: displayProject,
-        sha: params.sha,
-        markdown,
-      });
-    }
-    await publishCheckRun({
-      octokit,
-      owner,
-      repo,
-      project: displayProject,
-      sha: params.sha,
-      conclusion: summary.verdict === "regression" ? "failure" : "success",
-      title:
-        summary.verdict === "regression"
-          ? `${summary.slower} regression alert(s) detected`
-          : `${summary.measured} cases evaluated (${summary.faster} faster, ${summary.slower} slower, lifecycle gate passed)`,
-      summary: markdown,
-    });
-  }
-
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    await writeFile(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`, { flag: "a" });
-  }
-  return { verdict: summary.verdict, slower: summary.slower };
 }

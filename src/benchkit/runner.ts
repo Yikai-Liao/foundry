@@ -48,6 +48,7 @@ export async function queryWorkerInventory(
   let cases!: WorkerCaseDescriptor[];
   await command(`./${basename(workerPath)}`, [...workerArgs], {
     cwd: dirname(workerPath),
+    env: { PYTHONDONTWRITEBYTECODE: "1" },
     interact: async (exchange) => {
       const ask = async (payload: object) => {
         const parsed = JSON.parse(await exchange(JSON.stringify(payload)));

@@ -357,12 +357,12 @@ describe("End-to-end C++20 pipeline, single-shard discovery & tamper rejection",
       const built = await buildWorkerExecutable(repoDir, catalog, join(tmp, "build"), workerBin);
       const inv = await queryWorkerInventory(workerBin, catalog.build.worker_args);
       const cases = selectPlanCases(inv.cases, plan);
-      const prov = createBuildProvenance({
+      const prov = await createBuildProvenance({
         commit: "1234567890abcdef1234567890abcdef12345678",
         commit_time: "2026-12-06T10:00:00Z",
         dirty: false,
         sourceSha256: built.sourceSha256,
-        binarySha256: built.binarySha256,
+        binaryPath: built.binaryPath,
         compiler: inv.info.compiler,
         flags: inv.info.flags,
         isa: inv.info.isa,

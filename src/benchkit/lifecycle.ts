@@ -39,7 +39,11 @@ export function renderLifecycleReport(
       : new Set<string>();
   const blocking = regressionCases.filter((id) => !cleanFallback.has(id));
   const verdict =
-    blocking.length || cohorts?.fallback.hook_tax_regressions.length ? "regression" : "pass";
+    blocking.length || cohorts?.fallback.hook_tax_regressions.length
+      ? "regression"
+      : input.inconclusive
+        ? "inconclusive"
+        : "pass";
   const summary: BundleSummary = { ...input, verdict, warnings, ...(cohorts ? { cohorts } : {}) };
   if (warnings.length) sections.push("### Warnings", ...warnings);
   return {

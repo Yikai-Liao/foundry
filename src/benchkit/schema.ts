@@ -1,87 +1,17 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
-import { readFileSync } from "node:fs";
-import { extname } from "node:path";
-import { parse as parseToml } from "smol-toml";
 import { z } from "zod";
+import { artifactManifestSchema, verifyArtifactFingerprint } from "./fingerprint.ts";
+import { executionSchema, splitCaseId } from "./schema-case.ts";
 
-export function decodeConfig(text: string, filename: string): unknown {
-  const extension = extname(filename).toLowerCase();
-  if (extension !== ".json" && extension !== ".toml") {
-    throw new Error(`Unsupported configuration format: ${filename}; expected .json or .toml`);
-  }
-  try {
-    return extension === ".json" ? JSON.parse(text) : parseToml(text);
-  } catch (cause) {
-    throw new Error(
-      `Cannot parse ${filename}: ${cause instanceof Error ? cause.message : String(cause)}`,
-      { cause },
-    );
-  }
-}
+export * from "./schema-case.ts";
 
-export function loadConfigFile<T>(path: string, schema: z.ZodType<T>): T {
-  return schema.parse(decodeConfig(readFileSync(path, "utf8"), path));
-}
+export { decodeConfig, loadConfigFile } from "./schema-config.ts";
 
 const nonempty = z.string().min(1);
 const positiveInt = z.number().int().positive();
 const nonnegInt = z.number().int().nonnegative();
 const finitePositive = z.number().finite().positive();
-
-export type Execution = "serial" | `t${number}`;
-
-export function parseExecution(value: string): Execution {
-  if (value === "serial") return "serial";
-  const match = /^t([1-9]\d*)$/.exec(value);
-  if (match) {
-    const threads = Number(match[1]);
-    if (Number.isSafeInteger(threads) && threads <= 1024) return `t${threads}`;
-  }
-  throw new Error(`Invalid execution "${value}"; expected "serial" or "t<N>"`);
-}
-
-export function executionThreads(execution: Execution): number | undefined {
-  return execution === "serial" ? undefined : Number(execution.slice(1));
-}
-
-export const executionSchema = z.custom<Execution>((val) => {
-  if (typeof val !== "string") return false;
-  try {
-    parseExecution(val);
-    return true;
-  } catch {
-    return false;
-  }
-});
-
-export function formatCaseId(
-  operation: string,
-  axisValues: readonly string[],
-  execution: Execution,
-): string {
-  const parts = [operation, ...axisValues];
-  if (parts.some((p) => !p || p.includes("/") || p.includes("@") || /\s/.test(p))) {
-    throw new Error(`Invalid case ID segment in ${JSON.stringify(parts)}`);
-  }
-  return `${parts.join("/")}@${execution}`;
-}
-
-export function splitCaseId(caseId: string): {
-  operation: string;
-  axisValues: string[];
-  execution: Execution;
-} {
-  const at = caseId.lastIndexOf("@");
-  if (at <= 0) throw new Error(`Case ID "${caseId}" missing "@<execution>" suffix`);
-  const execution = parseExecution(caseId.slice(at + 1));
-  const segments = caseId.slice(0, at).split("/");
-  if (segments.length < 1 || segments.some((s) => !s)) {
-    throw new Error(`Invalid case ID path in "${caseId}"`);
-  }
-  const [operation, ...axisValues] = segments;
-  return { operation: operation!, axisValues, execution };
-}
 
 export const languageSchema = z.enum(["cpp", "rust", "go", "python", "ts"]);
 
@@ -271,16 +201,35 @@ export type WorkerInfoReply = z.infer<typeof workerInfoReplySchema>;
 export type WorkerCaseDescriptor = z.infer<typeof workerCaseDescriptorSchema>;
 export type WorkerBatchReply = z.infer<typeof workerBatchReplySchema>;
 
-export const buildProvenanceSchema = z.strictObject({
+const modernBuild = z.strictObject({
   commit: nonempty,
   commit_time: z.string().optional(),
   dirty: z.boolean(),
   source_sha256: nonempty,
-  binary_sha256: nonempty,
+  artifact_sha256: nonempty,
+  artifact_manifest: artifactManifestSchema,
   compiler: nonempty,
   flags: z.string(),
   isa: nonempty,
 });
+
+// A v1 binary digest identifies archived data only; never use it to prepare a new worker.
+const legacyBuild = modernBuild
+  .omit({ artifact_sha256: true, artifact_manifest: true })
+  .extend({ binary_sha256: nonempty });
+
+export const buildProvenanceSchema = modernBuild.superRefine((build, ctx) => {
+  try {
+    verifyArtifactFingerprint(build.artifact_manifest, build.artifact_sha256);
+  } catch (error) {
+    ctx.addIssue({ code: "custom", message: String(error), path: ["artifact_sha256"] });
+  }
+});
+export const archivedBuildsSchema = z.record(
+  z.string(),
+  z.union([buildProvenanceSchema, legacyBuild]),
+);
+export type ArchivedBuilds = z.input<typeof archivedBuildsSchema>;
 
 export type BuildProvenance = z.infer<typeof buildProvenanceSchema>;
 
@@ -336,7 +285,7 @@ export const manifestSchema = z.strictObject({
     }),
   ),
   cases: z.array(workerCaseDescriptorSchema).min(1),
-  builds: z.record(z.string(), buildProvenanceSchema),
+  builds: archivedBuildsSchema,
   host: hostInfoSchema,
   code_delta: z
     .strictObject({
