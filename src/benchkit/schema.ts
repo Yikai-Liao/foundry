@@ -22,6 +22,17 @@ export const auxMetricDefSchema = z.strictObject({
   lower_is_better: z.boolean().default(true),
 });
 
+export const deterministicMetricDefSchema = z.strictObject({
+  id: nonempty,
+  label: nonempty,
+  unit: nonempty,
+  aggregation: z.enum(["additive", "last-value", "gauge"]).default("additive"),
+  lower_is_better: z.boolean().default(true),
+  max_regression: z.number().nonnegative().optional(),
+  collector: nonempty.optional(),
+});
+export type DeterministicMetricDef = z.infer<typeof deterministicMetricDefSchema>;
+
 export const unitSchema = z.enum(["bytes", "items", "calls", "ops"]);
 
 export const operationDefSchema = z.strictObject({
@@ -33,6 +44,7 @@ export const operationDefSchema = z.strictObject({
   primary_display: z.enum(["throughput", "latency"]).default("latency"),
   description: z.string().default(""),
   aux_metrics: z.array(auxMetricDefSchema).default([]),
+  deterministic_metrics: z.array(deterministicMetricDefSchema).default([]),
 });
 
 const DEFAULT_SAMPLING = {
@@ -56,7 +68,15 @@ export const catalogSchema = z
       library_paths: z.array(nonempty).min(1),
     }),
     build: z.strictObject({
-      type: z.enum(["cmake", "cargo", "go", "python", "custom"]),
+      type: z.enum([
+        "cmake",
+        "cargo",
+        "go",
+        "python",
+        "python-scikit-build",
+        "python-maturin",
+        "custom",
+      ]),
       worker_relpath: nonempty,
       worker_args: z.array(z.string()).default(["--worker"]),
       cmake_target: nonempty.optional(),
@@ -67,6 +87,9 @@ export const catalogSchema = z
       go_dir: nonempty.optional(),
       go_pkg: nonempty.optional(),
       uv_args: z.array(nonempty).default([]),
+      maturin_manifest: nonempty.optional(),
+      maturin_args: z.array(nonempty).default([]),
+      abi_lane: nonempty.optional(),
       custom_build_cmd: z.array(nonempty).optional(),
     }),
     sampling: z
@@ -208,6 +231,7 @@ const modernBuild = z.strictObject({
   source_sha256: nonempty,
   artifact_sha256: nonempty,
   artifact_manifest: artifactManifestSchema,
+  abi_lane: nonempty.optional(),
   compiler: nonempty,
   flags: z.string(),
   isa: nonempty,

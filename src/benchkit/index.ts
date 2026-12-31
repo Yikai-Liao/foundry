@@ -7,6 +7,7 @@ export * from "./fingerprint.ts";
 export * from "./github.ts";
 export * from "./history.ts";
 export * from "./host.ts";
+export * from "./metrics.ts";
 export * from "./plot/index.ts";
 export * from "./process.ts";
 export * from "./report.ts";

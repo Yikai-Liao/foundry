@@ -181,7 +181,9 @@ export async function buildWorkerExecutable(
       await command("go", ["build", "-o", destBinaryPath, pkg], { cwd: goDir });
       break;
     }
-    case "python": {
+    case "python":
+    case "python-scikit-build":
+    case "python-maturin": {
       const requestedPy = process.env.FOUNDRY_PYTHON_VERSION?.trim() || "";
       if (requestedPy && !/^[A-Za-z0-9._+-]+$/.test(requestedPy)) {
         throw new Error(`Invalid FOUNDRY_PYTHON_VERSION: "${requestedPy}"`);
@@ -216,6 +218,23 @@ export async function buildWorkerExecutable(
         ...(requestedPy ? { UV_PYTHON: requestedPy, UV_NO_PYTHON_DOWNLOADS: "0" } : {}),
       };
       await command("uv", syncArgs, { cwd: bundleDir, env: pyBuildEnv });
+      if (catalog.build.type === "python-maturin") {
+        const matArgs = ["run", "--no-sync"];
+        if (requestedPy) matArgs.push("--python", requestedPy);
+        matArgs.push("--", "maturin", "develop", "--release");
+        if (catalog.build.maturin_manifest) {
+          matArgs.push("--manifest-path", catalog.build.maturin_manifest);
+        }
+        matArgs.push(...catalog.build.maturin_args);
+        await command("uv", matArgs, {
+          cwd: bundleDir,
+          env: {
+            ...pyBuildEnv,
+            VIRTUAL_ENV: join(bundleDir, ".venv"),
+            CARGO_TARGET_DIR: join(buildDir, "maturin-target"),
+          },
+        });
+      }
       if (catalog.build.custom_build_cmd?.length) {
         const runArgs = ["run", "--no-sync"];
         if (requestedPy) runArgs.push("--python", requestedPy);
@@ -261,7 +280,11 @@ export async function buildWorkerExecutable(
     }
   }
 
-  if (catalog.build.type !== "go" && catalog.build.type !== "python") {
+  const isPython =
+    catalog.build.type === "python" ||
+    catalog.build.type === "python-scikit-build" ||
+    catalog.build.type === "python-maturin";
+  if (catalog.build.type !== "go" && !isPython) {
     const fromBuild = resolve(buildDir, catalog.build.worker_relpath);
     const fromRoot = resolve(checkoutRoot, catalog.build.worker_relpath);
     const src = existsSync(fromBuild) ? fromBuild : fromRoot;
@@ -335,16 +358,19 @@ export async function createBuildProvenance(params: {
   dirty: boolean;
   sourceSha256: string;
   binaryPath: string;
+  abi_lane?: string;
   compiler: string;
   flags: string;
   isa: string;
 }): Promise<BuildProvenance> {
+  const abiLane = params.abi_lane?.trim() || process.env.FOUNDRY_BENCH_LANE?.trim() || undefined;
   return {
     commit: params.commit,
     commit_time: params.commit_time,
     dirty: params.dirty,
     source_sha256: params.sourceSha256,
     ...verifyArtifactFingerprint(await artifactManifest(params.binaryPath)),
+    ...(abiLane ? { abi_lane: abiLane } : {}),
     compiler: params.compiler,
     flags: params.flags,
     isa: params.isa,
