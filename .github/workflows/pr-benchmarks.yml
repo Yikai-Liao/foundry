@@ -27,7 +27,7 @@ on:
         default: false
       foundry-ref:
         type: string
-        default: "main"
+        default: "f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f"
 
 permissions:
   contents: read
@@ -147,7 +147,7 @@ jobs:
           else
             uv python install
           fi
-      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f
         with:
           foundry-ref: ${{ inputs.foundry-ref }}
           with-bun: "false"
@@ -244,7 +244,7 @@ jobs:
           else
             uv python install
           fi
-      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f
         with:
           foundry-ref: ${{ inputs.foundry-ref }}
           with-bun: "false"
@@ -298,7 +298,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f
         with:
           foundry-ref: ${{ inputs.foundry-ref }}
           with-bun: "false"

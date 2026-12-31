@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: BSD-2-Clause
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+  checkPolicyMonotonicity,
+  checkRepositoryWorkflowPins,
+  checkWorkflowActionPins,
+  comparePolicyMonotonicity,
+  parsePolicyToml,
+} from "../src/govkit/index.ts";
+
+const BASE_POLICY = `
+schema = 1
+phase = "ratchet"
+trusted_files = [".github/**", "policy.toml"]
+
+[license]
+spdx = "BSD-2-Clause"
+include = ["src/**/*.ts"]
+exclude = []
+
+[lint_suppression]
+enabled = true
+exclude = []
+
+[pins]
+bun_package_manager = true
+uv_lock = false
+workflow_sha = true
+
+[[boundaries]]
+name = "govkit-isolated"
+files = ["src/govkit/**/*.ts"]
+forbid_imports = ["../benchkit", "../bootstrap"]
+reason = "govkit stays independent"
+
+[[max_loc]]
+name = "source-cap"
+files = ["src/**/*.ts"]
+max_lines = 550
+reason = "deep modules"
+`;
+
+test("comparePolicyMonotonicity accepts identical and strictly strengthened policies", () => {
+  const base = parsePolicyToml(BASE_POLICY);
+  assert.equal(comparePolicyMonotonicity(base, base).ok, true);
+
+  const stronger = parsePolicyToml(`
+${BASE_POLICY.replace("max_lines = 550", "max_lines = 500").replace(
+  'forbid_imports = ["../benchkit", "../bootstrap"]',
+  'forbid_imports = ["../benchkit", "../bootstrap", "../extra"]',
+)}
+`);
+  assert.equal(comparePolicyMonotonicity(base, stronger).ok, true);
+});
+
+test("comparePolicyMonotonicity fails closed on weakened or unprovable policy edits", () => {
+  const base = parsePolicyToml(BASE_POLICY);
+
+  const raisedCap = parsePolicyToml(BASE_POLICY.replace("max_lines = 550", "max_lines = 600"));
+  const r1 = comparePolicyMonotonicity(base, raisedCap);
+  assert.equal(r1.ok, false);
+  assert.ok(r1.violations.some((v) => v.rule === "max_loc.source-cap" && v.kind === "weakened"));
+
+  const droppedImport = parsePolicyToml(
+    BASE_POLICY.replace(
+      'forbid_imports = ["../benchkit", "../bootstrap"]',
+      'forbid_imports = ["../benchkit"]',
+    ),
+  );
+  const r2 = comparePolicyMonotonicity(base, droppedImport);
+  assert.equal(r2.ok, false);
+  assert.ok(r2.violations.some((v) => v.rule === "boundaries.govkit-isolated.forbid_imports"));
+
+  const rewrittenGlob = parsePolicyToml(
+    BASE_POLICY.replace('files = ["src/**/*.ts"]', 'files = ["src/benchkit/**/*.ts"]'),
+  );
+  const r3 = comparePolicyMonotonicity(base, rewrittenGlob);
+  assert.equal(r3.ok, false);
+  assert.ok(r3.violations.some((v) => v.kind === "unprovable"));
+
+  const relaxedPhase = parsePolicyToml(
+    BASE_POLICY.replace('phase = "ratchet"', 'phase = "explore"'),
+  );
+  assert.equal(comparePolicyMonotonicity(base, relaxedPhase).ok, false);
+
+  const disabledPin = parsePolicyToml(
+    BASE_POLICY.replace("workflow_sha = true", "workflow_sha = false"),
+  );
+  assert.equal(comparePolicyMonotonicity(base, disabledPin).ok, false);
+});
+
+test("checkPolicyMonotonicity reads merge-base policy from git ref", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "foundry-mono-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+    await writeFile(join(dir, "policy.toml"), BASE_POLICY);
+    execFileSync("git", ["add", "policy.toml"], { cwd: dir });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: dir });
+
+    assert.equal((await checkPolicyMonotonicity(dir, "HEAD")).ok, true);
+
+    await writeFile(
+      join(dir, "policy.toml"),
+      BASE_POLICY.replace("max_lines = 550", "max_lines = 700"),
+    );
+    const res = await checkPolicyMonotonicity(dir, "HEAD");
+    assert.equal(res.ok, false);
+    assert.ok(res.violations.some((v) => v.rule === "max_loc.source-cap"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("checkWorkflowActionPins rejects @main Foundry refs and accepts 40-char SHAs", async () => {
+  const bad = `
+on:
+  workflow_call:
+    inputs:
+      foundry-ref:
+        type: string
+        default: "main"
+jobs:
+  a:
+    steps:
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@main
+      - uses: some/action@master
+`;
+  const badDiags = checkWorkflowActionPins(".github/workflows/bad.yml", bad);
+  assert.equal(badDiags.length, 3);
+
+  const good = `
+on:
+  workflow_call:
+    inputs:
+      foundry-ref:
+        type: string
+        default: "f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f"
+jobs:
+  a:
+    steps:
+      - uses: Yikai-Liao/foundry/.github/actions/setup-foundry@f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f
+`;
+  assert.deepEqual(checkWorkflowActionPins(".github/workflows/good.yml", good), []);
+
+  // Foundry's own workflows must have zero Foundry @main or mutable branch pins.
+  const repoRoot = new URL("..", import.meta.url).pathname;
+  const repoDiags = await checkRepositoryWorkflowPins(repoRoot);
+  assert.deepEqual(repoDiags, []);
+});
+
+test("main-benchmarks.yml and compact-benchmark-data.yml share concurrency group", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const repoRoot = new URL("..", import.meta.url).pathname;
+  const mainWf = await readFile(join(repoRoot, ".github/workflows/main-benchmarks.yml"), "utf8");
+  const compactWf = await readFile(
+    join(repoRoot, ".github/workflows/compact-benchmark-data.yml"),
+    "utf8",
+  );
+  const groupRe =
+    /group:s*foundry-benchmark-data-${{s*github.repositorys*}}-${{s*inputs.namespace || 'default's*}}/;
+  assert.match(mainWf, groupRe);
+  assert.match(compactWf, groupRe);
+  assert.match(compactWf, /--force-with-lease=/);
+});

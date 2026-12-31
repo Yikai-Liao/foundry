@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 export * from "./ast.ts";
+export * from "./authority.ts";
 export * from "./changes.ts";
 export * from "./check.ts";
 export * from "./loc.ts";
