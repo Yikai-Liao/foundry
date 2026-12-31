@@ -317,6 +317,7 @@ export function createProgram(): Command {
               dirty,
               sourceSha256: built.sourceSha256,
               binaryPath: built.binaryPath,
+              abi_lane: catalog.build.abi_lane,
               compiler: inv.info.compiler,
               flags: inv.info.flags,
               isa: inv.info.isa,

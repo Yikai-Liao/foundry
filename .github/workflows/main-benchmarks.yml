@@ -109,6 +109,7 @@ jobs:
         env:
           BENCH_LANG: ${{ inputs.language }}
           BENCH_PLAN: ${{ inputs.plan }}
+          FOUNDRY_BENCH_LANE: ${{ inputs.lane }}
           FOUNDRY_PYTHON_VERSION: ${{ inputs.python-version }}
         run: |
           set -euo pipefail

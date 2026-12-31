@@ -77,6 +77,7 @@ before(async () => {
   catalog.build.custom_build_cmd = [mockWorker];
   catalog.build.worker_args = [];
   catalog.build.worker_relpath = "worker";
+  catalog.build.abi_lane = "cp315t";
   prepared = join(root, "prepared");
   await prepareContinuousMain({
     repoRoot: repo,
@@ -90,6 +91,7 @@ before(async () => {
   prep = preparedMainSchema.parse(
     JSON.parse(await readFile(join(prepared, "prepared-main.json"), "utf8")),
   );
+  assert.equal(prep.build.abi_lane, "cp315t");
   // Three distinct inventory entries exercise deterministic shard assignment and complete coverage.
   prep.cases = [0, 1, 2].map((i) => ({
     ...prep.cases[0]!,
