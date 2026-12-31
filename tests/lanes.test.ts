@@ -629,6 +629,11 @@ describe("multi-lane CI workflows, retry shard resolution & namespace validation
         headSha: sha,
       });
 
+      // Legacy v1 shard inputs normalize on read; the merged manifest uses only the new name.
+      const merged = JSON.parse(await readFile(join(out1, "manifest.json"), "utf8"));
+      assert.equal(merged.builds.current.artifact_sha256, prov.binary_sha256);
+      assert.ok(!("binary_sha256" in merged.builds.current));
+
       await writeShard(`${prefix}paired-shard-1-attempt-2`, 1, "op/k=1@serial", "1", 90);
       const disc2 = await discoverShardBundles(join(tmp, "shards"), prefix);
       assert.equal(disc2.length, 2);

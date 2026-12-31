@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import {
   chmod,
+  copyFile,
   cp,
   lstat,
   mkdir,
@@ -11,27 +12,24 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { cpus, tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
+import {
+  artifactManifest,
+  assertInsideRoot,
+  verifyArtifactFingerprint,
+  workspaceEntry,
+} from "./fingerprint.ts";
 import { command, diagnostic } from "./process.ts";
 import type { BuildProvenance, Catalog } from "./schema.ts";
 
-export async function hashFile(path: string): Promise<string> {
-  return createHash("sha256")
-    .update(await readFile(path))
-    .digest("hex");
-}
-
-function assertInsideRoot(realRoot: string, candidateReal: string, label: string): void {
-  if (candidateReal !== realRoot && !candidateReal.startsWith(`${realRoot}${sep}`)) {
-    throw new Error(`Path "${label}" escapes repository root`);
-  }
-}
+export { hashFile } from "./fingerprint.ts";
 
 export async function hashPaths(root: string, relPaths: readonly string[]): Promise<string> {
   const realRoot = await realpath(root);
@@ -50,7 +48,7 @@ export async function hashPaths(root: string, relPaths: readonly string[]): Prom
       files.push({ key: rel.replaceAll("\\", "/"), full: targetReal });
     } else if (st.isDirectory()) {
       for (const entry of (await readdir(targetReal)).sort()) {
-        if ([".git", "node_modules", "target", "build", ".venv"].includes(entry)) continue;
+        if (workspaceEntry(entry, join(rel, entry)) !== "include") continue;
         await walk(join(rel, entry));
       }
     }
@@ -90,18 +88,6 @@ export async function resolveCommitMeta(
   }
 }
 
-const IGNORED_DIRS = new Set([
-  ".git",
-  "node_modules",
-  "target",
-  "build",
-  "build-rel",
-  "build-san",
-  ".venv",
-  "__pycache__",
-  "_repos",
-]);
-
 async function copyWorkspaceTree(
   srcRoot: string,
   dstRoot: string,
@@ -111,9 +97,8 @@ async function copyWorkspaceTree(
   async function walk(relDir: string) {
     const srcDir = relDir ? join(realRoot, relDir) : realRoot;
     for (const entry of await readdir(srcDir)) {
-      if (IGNORED_DIRS.has(entry) || entry.startsWith("build-")) continue;
       const relPath = relDir ? `${relDir}/${entry}` : entry;
-      if (relPath === "bench/results") continue;
+      if (workspaceEntry(entry, relPath) !== "include") continue;
       if (skipPrefixes.some((lp) => relPath === lp || relPath.startsWith(`${lp}/`))) continue;
       const fullSrc = join(realRoot, relPath);
       const targetReal = await realpath(fullSrc).catch(() => null);
@@ -139,7 +124,7 @@ export async function buildWorkerExecutable(
   buildDir: string,
   destBinaryPath: string,
   originRepoRoot = checkoutRoot,
-): Promise<{ binaryPath: string; binarySha256: string; sourceSha256: string }> {
+): Promise<{ binaryPath: string; sourceSha256: string }> {
   await mkdir(buildDir, { recursive: true });
   await mkdir(dirname(destBinaryPath), { recursive: true });
   const jobs = String(Math.max(1, cpus().length));
@@ -237,6 +222,14 @@ export async function buildWorkerExecutable(
         runArgs.push("--", ...catalog.build.custom_build_cmd);
         await command("uv", runArgs, { cwd: bundleDir, env: pyBuildEnv });
       }
+      // uv normally links bin/python outside the venv. Materialize the entry point so
+      // artifact verification can reject every escaping link, including a replaced interpreter.
+      const interpreter = join(bundleDir, ".venv/bin/python");
+      if ((await lstat(interpreter)).isSymbolicLink()) {
+        const copy = join(bundleDir, ".venv/bin/.foundry-python");
+        await copyFile(interpreter, copy, constants.COPYFILE_EXCL);
+        await rename(copy, interpreter);
+      }
       const relScript = catalog.build.worker_relpath.replaceAll("\\", "/");
       const pyArg = requestedPy ? ` --python "${requestedPy}"` : "";
       const wrapper = [
@@ -276,17 +269,8 @@ export async function buildWorkerExecutable(
     await chmod(destBinaryPath, 0o755);
   }
 
-  const binarySha256 =
-    catalog.build.type === "python"
-      ? await hashPaths(dirname(destBinaryPath), [
-          relative(dirname(destBinaryPath), destBinaryPath),
-          "bundle",
-        ])
-      : await hashFile(destBinaryPath);
-
   return {
     binaryPath: destBinaryPath,
-    binarySha256,
     sourceSha256,
   };
 }
@@ -345,22 +329,22 @@ export async function withBaselineSnapshot<T>(
   }
 }
 
-export function createBuildProvenance(params: {
+export async function createBuildProvenance(params: {
   commit: string;
   commit_time?: string;
   dirty: boolean;
   sourceSha256: string;
-  binarySha256: string;
+  binaryPath: string;
   compiler: string;
   flags: string;
   isa: string;
-}): BuildProvenance {
+}): Promise<BuildProvenance> {
   return {
     commit: params.commit,
     commit_time: params.commit_time,
     dirty: params.dirty,
     source_sha256: params.sourceSha256,
-    binary_sha256: params.binarySha256,
+    ...verifyArtifactFingerprint(await artifactManifest(params.binaryPath)),
     compiler: params.compiler,
     flags: params.flags,
     isa: params.isa,

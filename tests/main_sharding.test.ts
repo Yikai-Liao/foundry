@@ -318,9 +318,9 @@ const mutations: Array<
   [
     "binary",
     (m) => {
-      m.builds.current!.binary_sha256 = "bad";
+      m.builds.current!.artifact_sha256 = "bad";
     },
-    /binary provenance/,
+    /SHA-256 mismatch/,
   ],
   [
     "assignment",

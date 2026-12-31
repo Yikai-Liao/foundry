@@ -265,7 +265,6 @@ jobs:
           SHARD: ${{ matrix.shard }}
           FOUNDRY_PYTHON_VERSION: ${{ inputs.python-version }}
         run: |
-          chmod +x bench/results/prepared/bin/baseline/worker bench/results/prepared/bin/current/worker
           foundry continuous measure bench/results/prepared --shard "$SHARD" --require-aslr-off --out "bench/results/${{ matrix.artifact }}"
       - name: Retain shard log
         if: always()
@@ -339,6 +338,13 @@ jobs:
               ${{ inputs.publish && '--publish' || '' }}
           elif [ "$MEASURE_RES" != "success" ]; then
             echo "Prepare or measurement shards did not complete cleanly (prepare=${PREP_KIND}, measure=${MEASURE_RES})." >&2
+            foundry continuous publish-pr \
+              --inconclusive \
+              --project "$PROJECT_ID" \
+              --out "${RUNNER_TEMP}/merged-report" \
+              --pr "$PR_NUMBER" \
+              --sha "$HEAD_SHA" \
+              ${{ inputs.publish && '--publish' || '' }}
             exit 1
           else
             foundry continuous publish-pr \
