@@ -12,7 +12,7 @@ on:
         default: "7"
       foundry-ref:
         type: string
-        default: "f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f"
+        default: "6d2102bbfed1f9a1308902dde52555a1598fb4e4"
 
 permissions:
   contents: write
@@ -30,7 +30,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - id: activity
-        uses: Yikai-Liao/foundry/.github/actions/check-activity@f2a3a1018991eebc8b3eddb44a6d7c36c7b96f8f
+        uses: Yikai-Liao/foundry/.github/actions/check-activity@6d2102bbfed1f9a1308902dde52555a1598fb4e4
         with:
           idle-days: ${{ inputs.idle-days }}
       - name: Compact orphan benchmark-data branch with compare-and-retry

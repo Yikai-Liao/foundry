@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { artifactManifest, verifyArtifactFingerprint } from "./fingerprint.ts";
+import { assertComparableAbiLanes } from "./metrics.ts";
 import {
   type ArchivedBuilds,
   archivedBuildsSchema,
@@ -110,6 +111,9 @@ export async function mergeShardBundles(
   }
 
   const builds = expected ? archivedBuildsSchema.parse(expected.builds) : first.builds;
+  if (builds.baseline && builds.current) {
+    assertComparableAbiLanes(builds.baseline, builds.current);
+  }
   // CI merge downloads the prepared metadata and a tarball, not an extracted tree.
   if (expected?.preparedDir && existsSync(join(expected.preparedDir, "bin"))) {
     for (const revision of ["baseline", "current"]) {
