@@ -48,7 +48,9 @@ on:
 
 jobs:
   governance:
-    uses: Yikai-Liao/foundry/.github/workflows/governance.yml@main
+    uses: Yikai-Liao/foundry/.github/workflows/governance.yml@130d7884f4c3d6e04515992798c18c9eb11d5a24
+    with:
+      foundry-ref: "130d7884f4c3d6e04515992798c18c9eb11d5a24"
 
   pr-benchmarks-py315:
     if: github.event_name == 'pull_request'
@@ -57,8 +59,9 @@ jobs:
       contents: write
       checks: write
       pull-requests: write
-    uses: Yikai-Liao/foundry/.github/workflows/pr-benchmarks.yml@main
+    uses: Yikai-Liao/foundry/.github/workflows/pr-benchmarks.yml@130d7884f4c3d6e04515992798c18c9eb11d5a24
     with:
+      foundry-ref: "130d7884f4c3d6e04515992798c18c9eb11d5a24"
       plan: continuous
       python-version: "3.15"
       lane: py315
@@ -70,8 +73,9 @@ jobs:
       contents: write
       checks: write
       pull-requests: write
-    uses: Yikai-Liao/foundry/.github/workflows/pr-benchmarks.yml@main
+    uses: Yikai-Liao/foundry/.github/workflows/pr-benchmarks.yml@130d7884f4c3d6e04515992798c18c9eb11d5a24
     with:
+      foundry-ref: "130d7884f4c3d6e04515992798c18c9eb11d5a24"
       plan: continuous
       python-version: "3.15t"
       lane: py315t
@@ -81,8 +85,9 @@ jobs:
     needs: [governance]
     permissions:
       contents: write
-    uses: Yikai-Liao/foundry/.github/workflows/main-benchmarks.yml@main
+    uses: Yikai-Liao/foundry/.github/workflows/main-benchmarks.yml@130d7884f4c3d6e04515992798c18c9eb11d5a24
     with:
+      foundry-ref: "130d7884f4c3d6e04515992798c18c9eb11d5a24"
       plan: continuous
       python-version: "3.15"
       namespace: py315
@@ -92,8 +97,9 @@ jobs:
     needs: [governance]
     permissions:
       contents: write
-    uses: Yikai-Liao/foundry/.github/workflows/main-benchmarks.yml@main
+    uses: Yikai-Liao/foundry/.github/workflows/main-benchmarks.yml@130d7884f4c3d6e04515992798c18c9eb11d5a24
     with:
+      foundry-ref: "130d7884f4c3d6e04515992798c18c9eb11d5a24"
       plan: continuous
       python-version: "3.15t"
       namespace: py315t

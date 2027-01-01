@@ -60,7 +60,7 @@ export function createProgram(): Command {
       "--head <ref>",
       "optional head git ref for monotonic comparison (default: working tree)",
     )
-    .option("--workflow-pins", "verify GitHub workflow/action SHA pinning")
+    .option("--workflow-pins", "verify workflow/action SHA pins and Foundry consumer versions")
     .action(
       async (opts: { cwd?: string; base?: string; head?: string; workflowPins?: boolean }) => {
         const root = opts.cwd ? resolve(opts.cwd) : await repositoryRoot();
@@ -389,21 +389,31 @@ export function createProgram(): Command {
     .requiredOption("--name <name>", "repository / library name")
     .option("--dir <path>", "target directory (defaults to ./<name>)")
     .option("--owner <githubUser>", "GitHub owner/org", "Yikai-Liao")
-    .action(async (opts: { lang: ScaffoldLang; name: string; dir?: string; owner: string }) => {
-      if (!["cpp", "rust", "go", "py-cpp"].includes(opts.lang)) {
-        throw new InvalidArgumentError(`Unsupported --lang "${opts.lang}"`);
-      }
-      console.log(
-        JSON.stringify(
-          await scaffoldRepository({
-            name: opts.name,
-            lang: opts.lang,
-            targetDir: resolve(opts.dir ?? opts.name),
-            owner: opts.owner,
-          }),
-        ),
-      );
-    });
+    .option("--foundry-ref <sha>", "40-character Foundry commit for the package, workflows and CLI")
+    .action(
+      async (opts: {
+        lang: ScaffoldLang;
+        name: string;
+        dir?: string;
+        owner: string;
+        foundryRef?: string;
+      }) => {
+        if (!["cpp", "rust", "go", "py-cpp"].includes(opts.lang)) {
+          throw new InvalidArgumentError(`Unsupported --lang "${opts.lang}"`);
+        }
+        console.log(
+          JSON.stringify(
+            await scaffoldRepository({
+              name: opts.name,
+              lang: opts.lang,
+              targetDir: resolve(opts.dir ?? opts.name),
+              owner: opts.owner,
+              foundryRef: opts.foundryRef,
+            }),
+          ),
+        );
+      },
+    );
 
   return program;
 }
