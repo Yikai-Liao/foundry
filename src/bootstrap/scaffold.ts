@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderClangFormat, renderClangTidy, renderCppAgentsMd } from "./cpp_standards.ts";
 import {
+  DEFAULT_FOUNDRY_REF,
   renderCatalogToml,
   renderPlansToml,
   renderSharedDocs,
@@ -25,6 +26,7 @@ export interface BootstrapOptions {
   lang: ScaffoldLang;
   targetDir: string;
   owner?: string;
+  foundryRef?: string;
 }
 
 function sdkRootDir(): string {
@@ -41,6 +43,8 @@ export async function scaffoldRepository(opts: BootstrapOptions): Promise<{
   filesCreated: string[];
 }> {
   const owner = opts.owner ?? "Yikai-Liao";
+  const foundryRef = opts.foundryRef ?? DEFAULT_FOUNDRY_REF;
+  const workflow = renderWorkflowCi(owner, opts.lang, foundryRef);
   const name = opts.name;
   const ident = name.replace(/[^a-zA-Z0-9_]/g, "_");
   const root = resolve(opts.targetDir);
@@ -93,7 +97,7 @@ export async function scaffoldRepository(opts: BootstrapOptions): Promise<{
         private: true,
         type: "module",
         scripts: { tools: "foundry", check: "foundry check" },
-        devDependencies: { "@yikai/foundry": `github:${owner}/foundry#main` },
+        devDependencies: { "@yikai/foundry": `github:${owner}/foundry#${foundryRef}` },
         packageManager: "bun@1.5.0",
       },
       null,
@@ -105,7 +109,7 @@ export async function scaffoldRepository(opts: BootstrapOptions): Promise<{
   const plans = renderPlansToml();
   await write("bench/plans/local.toml", plans.local);
   await write("bench/plans/continuous.toml", plans.continuous);
-  await write(".github/workflows/ci.yml", renderWorkflowCi(owner, opts.lang));
+  await write(".github/workflows/ci.yml", workflow);
   await write(
     ".gitignore",
     `build/\nbuild-*/\ntarget/\nbin/\nnode_modules/\nbench/results/\n.venv/\n__pycache__/\n*.egg-info/\n.DS_Store\n*.log\n`,

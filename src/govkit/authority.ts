@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
+import { checkFoundryWorkflow, readFoundryPin, SHA40_RE } from "./foundry_pins.ts";
 import { type Policy, policySchema } from "./policy.ts";
 
 export interface MonotonicityViolation {
@@ -328,7 +329,6 @@ export async function checkPolicyMonotonicity(
   });
 }
 
-const SHA40_RE = /^[0-9a-f]{40}$/;
 const MUTABLE_BRANCH_RE = /^(?:main|master|head|dev|develop|trunk|latest)$/i;
 
 export function checkWorkflowActionPins(
@@ -415,9 +415,13 @@ export async function checkRepositoryWorkflowPins(
     ...(await collectYamlFiles(join(repoRoot, ".github", "actions"), ".github/actions")),
   ];
   const diagnostics: string[] = [];
+  const pin = await readFoundryPin(repoRoot, diagnostics);
   for (const rel of files) {
     const text = await readFile(join(repoRoot, rel), "utf8");
     diagnostics.push(...checkWorkflowActionPins(rel, text, opts));
+    if (pin && rel.startsWith(".github/workflows/")) {
+      diagnostics.push(...checkFoundryWorkflow(rel, text, pin));
+    }
   }
   return diagnostics;
 }

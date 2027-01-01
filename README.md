@@ -15,7 +15,7 @@
 
 High-performance systems repositories across C++, Rust, Go, and Python quickly diverge when each project maintains its own benchmark harness, ad-hoc CI scripts, and unwritten architectural rules. Worse, autonomous coding agents optimize whatever metric is unguarded—overfitting micro-loops, packing multiple statements onto single lines to game line limits, or leaking private SIMD and runtime headers across module boundaries.
 
-Foundry extracts the shared verification, measurement, and governance substrate originally proven in [`tessera-order`](https://github.com/Yikai-Liao/tessera-order) into one zero-overhead package:
+Foundry extracts the shared verification, measurement, and governance substrate originally proven in [`tessera-order`](https://github.com/Yikai-Liao/tessera-order) into one development tool:
 
 - **One NDJSON worker protocol (`benchkit`).** Language workers (`C++20`, `Rust`, `Go`, `Python`) measure timed batches and compute deterministic 64-bit output digests outside the clock; Foundry owns paired AB/BA scheduling, shuffled A/A peer blocks, exact binomial confidence intervals, and offline SVG rendering.
 - **First-principles physical metrics.** Raw storage records additive `elapsed_ns` and conserved `work_units`. Reports separate `timeRatio` (`T_cand / T_ref`, `< 1.00` faster, additive under Amdahl's Law) from `speedup` (`T_ref / T_cand`, `> 1.00×` faster) and allow `GB/s` only on conserved byte streams (`unit = "bytes"`), `ns/item` on element streams (`unit = "items"`), and whole-call latency on composite tasks (`unit = "calls"`).
@@ -25,7 +25,7 @@ Foundry extracts the shared verification, measurement, and governance substrate 
 
 ## Quick start
 
-Add Foundry to a repository's `package.json`:
+For a new project, [bootstrap from a Foundry checkout](docs/guide/getting-started.md). For an existing Git repository with a `policy.toml`, add a pinned Foundry development dependency to `package.json`:
 
 ```json
 {
@@ -36,16 +36,17 @@ Add Foundry to a repository's `package.json`:
     "check": "foundry check"
   },
   "devDependencies": {
-    "@yikai/foundry": "github:Yikai-Liao/foundry#main"
+    "@yikai/foundry": "github:Yikai-Liao/foundry#130d7884f4c3d6e04515992798c18c9eb11d5a24"
   },
   "packageManager": "bun@1.5.0"
 }
 ```
 
-Run the agent-first CLI from any consumer repository root:
+Run from the consumer root with Bun 1.5.0. Commit `bun.lock` and use the same SHA for [workflow calls and their CLI inputs](docs/guide/getting-started.md#upgrading-foundry). Benchmark commands also require a catalog, plans and a worker.
 
 ```sh
-bun run --silent tools check
+bun install
+bun run --silent tools check --workflow-pins
 bun run --silent tools code HEAD --text
 bun run --silent tools compare commit HEAD
 bun run --silent tools compare peers --blocks 3
@@ -53,24 +54,18 @@ bun run --silent tools compare peers --blocks 3
 
 | Command | Use |
 |---|---|
-| `tools check` | Enforce AST include/import boundaries, SPDX headers, symlinks, toolchain pins, and SLOC caps |
+| `tools check [--workflow-pins]` | Enforce AST include/import boundaries, SPDX headers, symlinks, toolchain pins, and SLOC caps |
 | `tools code [base] [--lang L]` | Compare statement-normalized AST Core Engine Production SLOC per language |
 | `tools plan [preset] [--lang L]` | Validate and preview selected benchmark cases without timing |
 | `tools compare commit [rev]` | Run lockstep fresh-process AB/BA paired revision comparisons |
 | `tools compare peers` | Run shuffled A/A-controlled blocks against 3rd-party reference anchors |
 | `tools report <dir>` | Regenerate `summary.json`, `report.md`, and `comparison.svg` offline |
 | `tools status [ref \| --pr N]` | Read exact-SHA GitHub workflow states and benchmark verdicts |
-| `foundry bootstrap` | Scaffold a Day-0 polyglot repository (`cpp`, `rust`, `go`, `py-cpp`) |
+| `tools bootstrap --lang L --name NAME [--foundry-ref SHA]` | Scaffold a Day-0 polyglot repository (`cpp`, `rust`, `go`, `py-cpp`) |
 
 ## Ecosystem
 
-| Repository | Languages | Domain | Reference anchors |
-|---|---|---|---|
-| [`tessera-order`](https://github.com/Yikai-Liao/tessera-order) | Rust, Go (C++ planned) | Stable radix ordering, argsort, and selection in O(√n) scratch | `std`, `rayon`, `glidesort`, `vqsort`, `ips4o` |
-| [`dct8`](https://github.com/Yikai-Liao/dct8) | C++20 (Rust planned) | Lexical 4 GiB arena and hardware write-watched `Gen-Stride-Immix` local GC | Microsoft `mimalloc`, system `malloc` |
-| [`flexser`](https://github.com/Yikai-Liao/flexser) | C++20 (Rust planned) | Multi-dialect serde, DOM tape, XPath, and zero-copy Apache Arrow bridge | `yyjson`, `pugixml`, `simdjson`, `toml++` |
-| [`v16`](https://github.com/Yikai-Liao/v16) | C++20, Python 3.15+ | Zero-frame PEP 523 / Vectorcall native JIT for CPython 3.15+ | CPython 3.15, C++20 `-O3` (`nanobind`) |
-| [`unipar`](https://github.com/Yikai-Liao/unipar) | C++20 (Rust planned) | Unified async I/O and work-stealing parallel compute | `oneTBB`, `Taskflow`, `Tokio`, `Rayon` |
+Foundry is shared tooling, not a runtime or a combined release. Projects such as [tessera-order](https://github.com/Yikai-Liao/tessera-order), [stria](https://github.com/Yikai-Liao/stria), [dct8](https://github.com/Yikai-Liao/dct8), [flexser](https://github.com/Yikai-Liao/flexser), [unipar](https://github.com/Yikai-Liao/unipar) and [v16](https://github.com/Yikai-Liao/v16) keep their own histories, policies and release schedules. Check each repository's manifest, lockfile and workflows for its current tooling rather than assuming a shared version.
 
 ## Performance
 

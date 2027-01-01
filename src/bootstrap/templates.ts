@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
+import { SHA40_RE } from "../govkit/foundry_pins.ts";
+
+export const DEFAULT_FOUNDRY_REF = "130d7884f4c3d6e04515992798c18c9eb11d5a24";
+
 export function renderSharedDocs(name: string, owner = "Yikai-Liao") {
   return {
     editorconfig: `root = true
@@ -307,7 +311,19 @@ shards = 2
   };
 }
 
-export function renderWorkflowCi(owner: string, lang: "cpp" | "rust" | "go" | "py-cpp"): string {
+export function renderWorkflowCi(
+  owner: string,
+  lang: "cpp" | "rust" | "go" | "py-cpp",
+  foundryRef = DEFAULT_FOUNDRY_REF,
+): string {
+  if (!SHA40_RE.test(foundryRef)) {
+    throw new Error("--foundry-ref must be a 40-character lowercase hexadecimal commit SHA");
+  }
+  const call = (
+    workflow: string,
+  ) => `uses: ${owner}/foundry/.github/workflows/${workflow}.yml@${foundryRef}
+    with:
+      foundry-ref: "${foundryRef}"`;
   const testSteps =
     lang === "cpp"
       ? `      - name: Build & CTest
@@ -344,7 +360,7 @@ permissions:
 
 jobs:
   governance:
-    uses: ${owner}/foundry/.github/workflows/governance.yml@main
+    ${call("governance")}
 
   test:
     runs-on: ubuntu-24.04
@@ -355,11 +371,11 @@ ${testSteps}
   pr-benchmarks:
     if: github.event_name == 'pull_request'
     needs: [governance, test]
-    uses: ${owner}/foundry/.github/workflows/pr-benchmarks.yml@main
+    ${call("pr-benchmarks")}
 
   main-benchmarks:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [governance, test]
-    uses: ${owner}/foundry/.github/workflows/main-benchmarks.yml@main
+    ${call("main-benchmarks")}
 `;
 }
