@@ -3,7 +3,7 @@
 import { posix } from "node:path";
 import type { SgNode } from "@ast-grep/napi";
 import { detectAstLang, extractProductionLines, isCommentKind, parseSourceAst } from "./ast.ts";
-import { matchesAnyGlob, type Policy } from "./policy.ts";
+import { matchesAnyGlob, maxLocIsBlocking, type Policy } from "./policy.ts";
 
 export function syntaxNoComments(node: SgNode): string {
   if (isCommentKind(String(node.kind()))) return "";
@@ -194,7 +194,7 @@ export function checkBoundariesForFile(path: string, source: string, policy: Pol
     }
   }
 
-  if (policy.phase === "ratchet" && policy.max_loc.some((r) => matchesAnyGlob(path, r.files))) {
+  if (maxLocIsBlocking(policy) && policy.max_loc.some((r) => matchesAnyGlob(path, r.files))) {
     const prodLoc = extractProductionLines(path, source).length;
     for (const locRule of policy.max_loc) {
       if (!matchesAnyGlob(path, locRule.files)) continue;

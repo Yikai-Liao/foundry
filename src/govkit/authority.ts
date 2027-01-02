@@ -127,6 +127,9 @@ export function comparePolicyMonotonicity(
     }
   }
 
+  if (base.enforce_max_loc && !head.enforce_max_loc) {
+    add("enforce_max_loc", "weakened", "Disabled max_loc enforcement outside ratchet");
+  }
   const headLoc = new Map(head.max_loc.map((r) => [r.name, r]));
   for (const rule of base.max_loc) {
     const next = headLoc.get(rule.name);

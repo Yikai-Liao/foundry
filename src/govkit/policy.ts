@@ -52,6 +52,7 @@ export const legacySchema = z.strictObject({
 export const policySchema = z.strictObject({
   schema: z.literal(1),
   phase: z.enum(["explore", "refactor", "ratchet"]).default("ratchet"),
+  enforce_max_loc: z.boolean().default(false),
   license: z
     .strictObject({
       spdx: nonempty,
@@ -99,6 +100,10 @@ export const policySchema = z.strictObject({
 });
 
 export type Policy = z.infer<typeof policySchema>;
+
+export function maxLocIsBlocking(policy: Policy): boolean {
+  return policy.phase === "ratchet" || policy.enforce_max_loc;
+}
 
 export function loadPolicy(repoRoot: string): Policy {
   const path = join(repoRoot, "policy.toml");

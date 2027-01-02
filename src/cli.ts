@@ -55,7 +55,7 @@ export function createProgram(): Command {
     .command("check")
     .description("Run govkit AST boundaries, lint-suppression, SPDX, pin-sync & symlink checks")
     .option("--cwd <dir>", "repository root directory")
-    .option("--base <ref>", "enforce base-authority monotonic policy comparison against <ref>")
+    .option("--base <ref>", "check policy authority and legacy SLOC against <ref>")
     .option(
       "--head <ref>",
       "optional head git ref for monotonic comparison (default: working tree)",
@@ -64,7 +64,7 @@ export function createProgram(): Command {
     .action(
       async (opts: { cwd?: string; base?: string; head?: string; workflowPins?: boolean }) => {
         const root = opts.cwd ? resolve(opts.cwd) : await repositoryRoot();
-        const report = await checkRepositoryGovernance(root);
+        const report = await checkRepositoryGovernance(root, { baseRef: opts.base });
         const diagnostics = [...report.diagnostics];
         const policy = loadPolicy(root);
         if (opts.workflowPins || policy.pins.workflow_sha) {
