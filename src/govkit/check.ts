@@ -13,8 +13,9 @@ import {
   isCommentKind,
   parseSourceAst,
 } from "./ast.ts";
+import { verifyGitCommit } from "./changes.ts";
 import { checkBoundariesForFile, checkTypeScriptCycles, syntaxNoComments } from "./imports.ts";
-import { loadPolicy, matchesAnyGlob, type Policy } from "./policy.ts";
+import { loadPolicy, matchesAnyGlob, maxLocIsBlocking, type Policy } from "./policy.ts";
 
 export { checkBoundariesForFile, checkTypeScriptCycles };
 
@@ -270,7 +271,13 @@ async function checkToolchainPins(
   return out;
 }
 
-export async function checkRepositoryGovernance(repoRoot: string): Promise<{
+/** Check the working tree, comparing legacy SLOC against baseRef (HEAD by default).
+ * An invalid legacy baseline commit rejects the check.
+ */
+export async function checkRepositoryGovernance(
+  repoRoot: string,
+  options?: { baseRef?: string },
+): Promise<{
   ok: boolean;
   checkedFiles: number;
   diagnostics: string[];
@@ -278,6 +285,7 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
   uncountedProdLoc: number;
 }> {
   const policy = loadPolicy(repoRoot);
+  const legacy = policy.code.legacy;
   const paths = [
     ...new Set(
       execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
@@ -362,7 +370,7 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
       if (!isCore && !matchesAnyGlob(relPath, policy.code.exclude)) {
         uncountedProdLoc += productionLoc;
       }
-      if (policy.code.legacy && matchesAnyGlob(relPath, policy.code.legacy.globs)) {
+      if (legacy && matchesAnyGlob(relPath, legacy.globs)) {
         currentLegacyLoc += productionLoc;
       }
       if (isCore && antiPatterns.length > 0) {
@@ -374,7 +382,7 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
           }
         }
       }
-      if (policy.phase !== "ratchet") {
+      if (!maxLocIsBlocking(policy)) {
         for (const rule of policy.max_loc) {
           if (!matchesAnyGlob(relPath, rule.files)) continue;
           const prodLoc = extractProductionLines(relPath, source).length;
@@ -404,8 +412,9 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
       diagnostics.push(...checkBoundariesForFile(relPath, source, policy));
     }),
   );
-  if (policy.phase === "refactor" && policy.code.legacy?.globs.length) {
-    const baselineLegacy = execFileSync("git", ["ls-tree", "-r", "-z", "HEAD"], {
+  if (policy.phase === "refactor" && legacy?.globs.length) {
+    const baseSha = verifyGitCommit(repoRoot, options?.baseRef ?? "HEAD")!;
+    const baselineLegacy = execFileSync("git", ["ls-tree", "-r", "-z", baseSha], {
       cwd: repoRoot,
       encoding: "utf8",
     })
@@ -415,26 +424,23 @@ export async function checkRepositoryGovernance(repoRoot: string): Promise<{
         const tab = entry.indexOf("\t");
         const meta = entry.slice(0, tab);
         const path = entry.slice(tab + 1);
-        return meta?.startsWith("100") && path && matchesAnyGlob(path, policy.code.legacy!.globs)
-          ? [path]
-          : [];
+        return meta.startsWith("100") && path && matchesAnyGlob(path, legacy.globs) ? [path] : [];
       });
-    const currentCount = currentLegacyLoc;
     let baselineCount = 0;
     for (const path of baselineLegacy) {
-      const source = execFileSync("git", ["show", `HEAD:${path}`], {
+      const source = execFileSync("git", ["show", `${baseSha}:${path}`], {
         cwd: repoRoot,
         encoding: "utf8",
       });
       baselineCount += extractProductionLines(path, source).length;
     }
-    if (currentCount > baselineCount)
+    if (currentLegacyLoc > baselineCount)
       diagnostics.push(
-        `[legacy-monotonicity] Legacy production SLOC grew from ${baselineCount} to ${currentCount}`,
+        `[legacy-monotonicity] Legacy production SLOC grew from ${baselineCount} to ${currentLegacyLoc}`,
       );
-    if (policy.code.legacy.max_lines !== undefined && currentCount > policy.code.legacy.max_lines)
+    if (legacy.max_lines !== undefined && currentLegacyLoc > legacy.max_lines)
       diagnostics.push(
-        `[legacy-budget] Legacy production SLOC ${currentCount} exceeds max ${policy.code.legacy.max_lines}`,
+        `[legacy-budget] Legacy production SLOC ${currentLegacyLoc} exceeds max ${legacy.max_lines}`,
       );
   }
   diagnostics.push(...checkTypeScriptCycles(tsSources));

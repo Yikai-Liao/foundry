@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   checkPolicyMonotonicity,
+  checkRepositoryGovernance,
   checkRepositoryWorkflowPins,
   checkWorkflowActionPins,
   comparePolicyMonotonicity,
@@ -93,6 +95,118 @@ test("comparePolicyMonotonicity fails closed on weakened or unprovable policy ed
     BASE_POLICY.replace("workflow_sha = true", "workflow_sha = false"),
   );
   assert.equal(comparePolicyMonotonicity(base, disabledPin).ok, false);
+});
+
+test("comparePolicyMonotonicity only allows tightening enforce_max_loc", () => {
+  const refactor = 'schema = 1\nphase = "refactor"\n';
+  const advisory = parsePolicyToml(refactor);
+  const blocking = parsePolicyToml(`${refactor}enforce_max_loc = true\n`);
+  const disabled = parsePolicyToml(`${refactor}enforce_max_loc = false\n`);
+
+  assert.equal(advisory.enforce_max_loc, false);
+  assert.equal(comparePolicyMonotonicity(advisory, blocking).ok, true);
+  for (const head of [disabled, advisory]) {
+    const report = comparePolicyMonotonicity(blocking, head);
+    assert.equal(report.ok, false);
+    assert.deepEqual(
+      report.violations.map(({ rule, kind }) => ({ rule, kind })),
+      [{ rule: "enforce_max_loc", kind: "weakened" }],
+    );
+  }
+});
+
+async function withGitRepository(run: (dir: string) => Promise<void>): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), "foundry-governance-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    await run(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("checkRepositoryGovernance ratchets committed legacy SLOC against baseRef", async () => {
+  await withGitRepository(async (dir) => {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.com");
+    const commit = (message: string) => {
+      git("add", "-A");
+      git("commit", "-qsm", message);
+    };
+    await writeFile(
+      join(dir, "policy.toml"),
+      `schema = 1
+phase = "refactor"
+[symlinks]
+[code.legacy]
+globs = ["legacy-*.ts"]
+`,
+    );
+    const existing = join(dir, "legacy-existing.ts");
+    const firstLine = "export const first = 1;\n";
+    const twoLines = `${firstLine}export const second = 2;\n`;
+    await writeFile(existing, twoLines);
+    commit("test: set legacy baseline");
+    const baseRef = "legacy-base";
+    git("tag", baseRef);
+
+    const added = join(dir, "legacy-added.ts");
+    await writeFile(added, "export const added = 3;\n");
+    commit("test: grow legacy SLOC");
+    assert.equal(git("status", "--porcelain"), "");
+    assert.equal((await checkRepositoryGovernance(dir)).ok, true);
+    const diagnostic = "[legacy-monotonicity] Legacy production SLOC grew from 2 to 3";
+    const report = await checkRepositoryGovernance(dir, { baseRef });
+    assert.equal(report.ok, false);
+    assert.deepEqual(report.diagnostics, [diagnostic]);
+
+    const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+    const check = spawnSync(process.execPath, [cli, "check", "--cwd", dir, "--base", baseRef], {
+      encoding: "utf8",
+    });
+    assert.equal(check.status, 1, check.stderr);
+    assert.deepEqual(JSON.parse(check.stdout).diagnostics, [diagnostic]);
+
+    await writeFile(existing, firstLine);
+    commit("test: restore legacy SLOC to baseline");
+    assert.equal((await checkRepositoryGovernance(dir, { baseRef })).ok, true);
+
+    await rm(added);
+    commit("test: reduce legacy SLOC below baseline");
+    assert.equal((await checkRepositoryGovernance(dir, { baseRef })).ok, true);
+
+    await assert.rejects(
+      checkRepositoryGovernance(dir, { baseRef: "missing-base" }),
+      /Invalid or missing git commit reference: "missing-base"/,
+    );
+  });
+});
+
+test("checkRepositoryGovernance makes max_loc blocking in refactor when enabled", async () => {
+  await withGitRepository(async (dir) => {
+    await writeFile(
+      join(dir, "policy.toml"),
+      `schema = 1
+phase = "refactor"
+enforce_max_loc = true
+[symlinks]
+[[max_loc]]
+name = "source-cap"
+files = ["module.ts"]
+max_lines = 1
+reason = "Small fixture budget"
+`,
+    );
+    await writeFile(join(dir, "module.ts"), "export const first = 1;\nexport const second = 2;\n");
+
+    const report = await checkRepositoryGovernance(dir);
+    assert.equal(report.ok, false);
+    assert.deepEqual(report.diagnostics, [
+      "module.ts:1:1 [source-cap] File has 2 production SLOC, exceeding max 1 (Small fixture budget)",
+    ]);
+    assert.deepEqual(report.advisories, []);
+  });
 });
 
 test("checkPolicyMonotonicity reads merge-base policy from git ref", async () => {
